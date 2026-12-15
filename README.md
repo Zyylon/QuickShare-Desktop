@@ -66,7 +66,7 @@ cargo build --release -p quickshare-desktop
 | Device | Platform / Protocol | Role / Status |
 | :--- | :--- | :--- |
 | **Ubuntu 26.04.1 LTS Desktop** | Linux (`x86_64`) · Quick Share & AirDrop | Primary host (`enp4s0`, `wlp3s0`, BlueZ `hci0`) |
-| **Google Pixel 10 Pro XL** | Android · Quick Share | Verified (Send & Receive) |
+| **Google Pixel 10 Pro XL** | Android 17 QPR 2 Public Release (December Update) · Quick Share | Verified (Send & Receive) |
 | **Samsung Galaxy A56** | Android · Quick Share | Planned / Pending test |
 | **Apple iPhone 14 Pro** | iOS · AirDrop (`_airdrop._tcp`) | Planned / Pending live test (loopback verified) |
 

@@ -5,7 +5,7 @@
 | Device | OS / Hardware | Protocol | Status |
 | :--- | :--- | :--- | :--- |
 | **Desktop Host** | Ubuntu 26.04.1 LTS (`7.0.0-48-generic`, `x86_64`, Intel Core i5-8500B @ 3.00GHz) | Quick Share & AirDrop | Active test host |
-| **Google Pixel 10 Pro XL** | Android | Quick Share | Verified (Send & Receive) |
+| **Google Pixel 10 Pro XL** | Android 17 QPR 2 Public Release (December Update) | Quick Share | Verified (Send & Receive) |
 | **Samsung Galaxy A56** | Android | Quick Share | Pending live test |
 | **Apple iPhone 14 Pro** | iOS | AirDrop (`_airdrop._tcp`) | Pending live test |
 
