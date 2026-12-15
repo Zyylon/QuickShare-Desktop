@@ -57,14 +57,29 @@ cargo build --release -p quickshare-desktop
 
 ## Testing Summary
 
-| Target / Flow | Status | Details |
-| :--- | :--- | :--- |
-| **Ubuntu 26.04.1 LTS (Pixel 10 Pro XL)** | Verified | Lossless image receive (SHA-256 verified) & PDF send |
-| **Workspace Test Suite** | Passing (15/15) | Unit & loopback integration tests (`cargo test --workspace`) |
-| **Windows Cross-Compile** | Builds (0 warnings) | `x86_64-pc-windows-gnu` compiles cleanly; runtime not tested |
-| **Real Apple Hardware (AirDrop)** | Not Tested | Verified via loopback; live iPhone/macOS transfers untested |
+- **Automated Suite:** `15/15` unit & loopback integration tests passing (`cargo test --workspace`).
+- **Builds:** Ubuntu Linux (`quickshare-desktop`) and Windows cross-compile (`x86_64-pc-windows-gnu`) build with **0 warnings**.
+- **Live Hardware:** Bidirectional transfers verified on Ubuntu with **Pixel 10 Pro XL**; **Samsung Galaxy A56** and **iPhone 14 Pro** are lined up for upcoming device tests.
 
-Full hardware specs and check details are documented in [docs/testing.md](docs/testing.md).
+### Test Devices
+
+| Device | Platform / Protocol | Role / Status |
+| :--- | :--- | :--- |
+| **Ubuntu 26.04.1 LTS Desktop** | Linux (`x86_64`) · Quick Share & AirDrop | Primary host (`enp4s0`, `wlp3s0`, BlueZ `hci0`) |
+| **Google Pixel 10 Pro XL** | Android · Quick Share | Verified (Send & Receive) |
+| **Samsung Galaxy A56** | Android · Quick Share | Planned / Pending test |
+| **Apple iPhone 14 Pro** | iOS · AirDrop (`_airdrop._tcp`) | Planned / Pending live test (loopback verified) |
+
+### Sent & Received
+
+| Direction | Devices | Result |
+| :--- | :--- | :--- |
+| **Receive (Phone → Desktop)** | Pixel 10 Pro XL → Ubuntu | Verified — lossless image transfer (SHA-256 matched byte-for-byte) |
+| **Send (Desktop → Phone)** | Ubuntu → Pixel 10 Pro XL | Verified — PDF document transfer from the integrated Send flow |
+| **Samsung Galaxy A56 ↔ Ubuntu** | Samsung Galaxy A56 ↔ Ubuntu | Not tested yet |
+| **iPhone 14 Pro ↔ Ubuntu** | iPhone 14 Pro ↔ Ubuntu | Not tested yet (AirDrop loopback verified) |
+
+Full hardware specs, Windows cross-compile status, and automated test coverage are documented in [docs/testing.md](docs/testing.md).
 
 ---
 
