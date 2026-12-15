@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
+  <circle cx="48" cy="48" r="44" fill="#1A73E8"/>
+  <!-- Top right-pointing arrow -->
+  <path d="M28 36 H56 V27 L72 40 L56 53 V44 H28 Z" fill="#FFFFFF"/>
+  <!-- Bottom left-pointing arrow -->
+  <path d="M68 60 H40 V69 L24 56 L40 43 V52 H68 Z" fill="#D3E3FD"/>
+</svg>
