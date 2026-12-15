@@ -29,7 +29,7 @@ const SIG_HMAC_SHA256: i32 = 1;
 const ENC_AES_256_CBC: i32 = 2;
 
 /// High-level file metadata offered in a Quick Share Introduction.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FileOffer {
     pub file_id: i64,
     pub name: String,

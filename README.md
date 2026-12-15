@@ -82,8 +82,7 @@ cargo build --release -p quickshare-desktop
 ## 🧱 Architecture
 
 - `crates/quickshare-core` — Protocol, cryptography (`UKEY2`, `D2D`), mDNS discovery, AirDrop (`_airdrop._tcp` + `bplist00` + `cpio` + TLS), config, and OAuth.
-- `crates/quickshare-desktop` — CLI, background daemon, Ubuntu tray/BLE/RFCOMM/Wi-Fi/GTK4 UI (`ui/quickshare_ui.py`), and Windows tray/shell/Wi-Fi modules.
-- `APK_PROTOCOL_AUDIT.md` — Protocol & feature tracking audit derived from Android Quick Share / Mosey artifacts.
+- `crates/quickshare-desktop` — CLI, background daemon, Ubuntu tray/BLE/RFCOMM/Wi-Fi/UI, and Windows tray/shell/Wi-Fi modules.
 
 ---
 

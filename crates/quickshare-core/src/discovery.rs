@@ -13,7 +13,7 @@ use tracing::{debug, info, warn};
 pub const QUICKSHARE_MDNS_TYPE: &str = "_FC9F5ED42C8A._tcp.local.";
 
 /// A nearby Quick Share device discovered over mDNS.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DiscoveredDevice {
     pub endpoint_id: String,
     pub device_name: String,

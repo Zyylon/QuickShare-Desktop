@@ -15,6 +15,7 @@ use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 mod health;
+mod ui;
 #[cfg(target_os = "linux")]
 mod linux_ble;
 #[cfg(target_os = "linux")]
@@ -103,6 +104,18 @@ enum Commands {
         #[arg(value_enum)]
         action: HotspotAction,
     },
+    /// Internal: show native Rust incoming transfer prompt
+    #[command(hide = true)]
+    UiPrompt {
+        #[arg(long)]
+        payload: String,
+    },
+    /// Internal: show native Rust device send sheet
+    #[command(hide = true)]
+    UiSendSheet {
+        #[arg(long)]
+        payload: String,
+    },
 }
 
 #[derive(Clone, ValueEnum)]
@@ -171,14 +184,41 @@ async fn main() -> Result<()> {
         }
         Commands::Dashboard => {
             let cfg = QuickShareConfig::load_or_default()?;
-            #[cfg(target_os = "linux")]
-            open_dashboard_ui(cfg).await;
-            #[cfg(not(target_os = "linux"))]
-            let _ = cfg;
+            let payload = build_dashboard_payload(&cfg).await;
+            let exe = std::env::current_exe()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            ui::run_dashboard(payload, exe);
             Ok(())
         }
         Commands::Discover { json } => run_discover(json).await,
         Commands::Hotspot { action } => run_hotspot(action).await,
+        Commands::UiPrompt { payload } => {
+            let parsed: ui::AcceptPromptPayload = serde_json::from_str(&payload)?;
+            let accepted = ui::run_accept_prompt(parsed);
+            std::process::exit(if accepted { 0 } else { 1 });
+        }
+        Commands::UiSendSheet { payload } => {
+            #[derive(serde::Deserialize)]
+            struct SendPayload {
+                file_count: usize,
+                wifi_peers: Vec<DiscoveredDevice>,
+                bt_peers: Vec<(String, String)>,
+            }
+            let parsed: SendPayload = serde_json::from_str(&payload)?;
+            match ui::run_send_sheet(parsed.file_count, &parsed.wifi_peers, &parsed.bt_peers) {
+                ui::SendModalResult::SelectedWifi(dev) => {
+                    println!("wifi:{}", dev.endpoint_id);
+                    std::process::exit(0);
+                }
+                ui::SendModalResult::SelectedBluetooth { address, .. } => {
+                    println!("bt:{address}");
+                    std::process::exit(0);
+                }
+                ui::SendModalResult::Rescan => std::process::exit(2),
+                ui::SendModalResult::Cancel => std::process::exit(1),
+            }
+        }
     }
 }
 
@@ -776,8 +816,9 @@ async fn run_daemon() -> Result<()> {
                         }
                     }
                     linux_tray::TrayCommand::OpenDashboard | linux_tray::TrayCommand::CheckHealth => {
-                        let cfg_snap = config_arc.lock().unwrap().clone();
-                        tokio::spawn(open_dashboard_ui(cfg_snap));
+                        if let Ok(exe) = std::env::current_exe() {
+                            let _ = std::process::Command::new(exe).arg("dashboard").spawn();
+                        }
                     }
                     linux_tray::TrayCommand::OpenDownloads => {
                         let dir = config_arc.lock().unwrap().download_dir.clone();
@@ -805,22 +846,19 @@ async fn run_daemon() -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
-async fn open_dashboard_ui(cfg_snap: QuickShareConfig) {
-    let report = health::check_system_health(&cfg_snap).await;
-    let health_json: Vec<serde_json::Value> = report
+async fn build_dashboard_payload(cfg_snap: &QuickShareConfig) -> ui::DashboardPayload {
+    let report = health::check_system_health(cfg_snap).await;
+    let health = report
         .items
         .iter()
-        .map(|item| {
-            serde_json::json!({
-                "name": item.name,
-                "priority": match item.requirement {
-                    health::Requirement::Required => "Required",
-                    health::Requirement::Optional => "Optional",
-                },
-                "ok": item.ok,
-                "detail": item.detail,
-            })
+        .map(|item| ui::HealthUiItem {
+            name: item.name.to_string(),
+            priority: match item.requirement {
+                health::Requirement::Required => "Required".to_string(),
+                health::Requirement::Optional => "Optional".to_string(),
+            },
+            ok: item.ok,
+            detail: item.detail.clone(),
         })
         .collect();
     let mut recent_entries: Vec<(std::time::SystemTime, String, PathBuf, u64)> =
@@ -843,7 +881,7 @@ async fn open_dashboard_ui(cfg_snap: QuickShareConfig) {
             })
             .collect();
     recent_entries.sort_by(|a, b| b.0.cmp(&a.0));
-    let recent_files: Vec<serde_json::Value> = recent_entries
+    let recent_files = recent_entries
         .into_iter()
         .take(25)
         .map(|(mtime, name, path, size)| {
@@ -851,42 +889,29 @@ async fn open_dashboard_ui(cfg_snap: QuickShareConfig) {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
-            serde_json::json!({
-                "name": name,
-                "path": path,
-                "size": size,
-                "modified": modified,
-            })
+            ui::RecentFileItem {
+                name,
+                path: path.display().to_string(),
+                size,
+                modified,
+            }
         })
         .collect();
-    let payload = serde_json::json!({
-        "device_name": cfg_snap.device_name,
-        "endpoint_id": cfg_snap.endpoint_id,
-        "visibility": cfg_snap.visibility,
-        "google_email": cfg_snap.google_account.as_ref().map(|a| a.email.clone()),
-        "has_client_id": cfg_snap.google_client_id.is_some()
+    let vis = serde_json::to_value(cfg_snap.visibility)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_else(|| "everyone".to_string());
+    ui::DashboardPayload {
+        device_name: cfg_snap.device_name.clone(),
+        endpoint_id: cfg_snap.endpoint_id.clone(),
+        visibility: vis,
+        google_email: cfg_snap.google_account.as_ref().map(|a| a.email.clone()),
+        has_client_id: cfg_snap.google_client_id.is_some()
             || std::env::var("GOOGLE_CLIENT_ID").is_ok(),
-        "download_dir": cfg_snap.download_dir,
-        "recent_files": recent_files,
-        "health": health_json,
-    })
-    .to_string();
-    let exe = std::env::current_exe()
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
-    let _ = tokio::task::spawn_blocking(move || {
-        if let Some(ui_script) = linux_tray::find_ui_script() {
-            let _ = std::process::Command::new("python3")
-                .arg(&ui_script)
-                .arg("dashboard")
-                .arg("--payload")
-                .arg(&payload)
-                .arg("--exe")
-                .arg(&exe)
-                .status();
-        }
-    })
-    .await;
+        download_dir: cfg_snap.download_dir.display().to_string(),
+        recent_files,
+        health,
+    }
 }
 
 #[cfg(target_os = "linux")]

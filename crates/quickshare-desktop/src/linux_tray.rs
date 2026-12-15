@@ -193,49 +193,18 @@ pub fn notify(summary: &str, body: &str) {
     }
 }
 
-/// Locates `crates/quickshare-desktop/ui/quickshare_ui.py` relative to the executable or workspace.
-pub fn find_ui_script() -> Option<PathBuf> {
-    let manifest_ui = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("ui")
-        .join("quickshare_ui.py");
-    if manifest_ui.exists() {
-        return Some(manifest_ui);
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        let beside = dir.join("ui").join("quickshare_ui.py");
-        if beside.exists() {
-            return Some(beside);
-        }
-    }
-    None
-}
-
 /// Prompts the user on Ubuntu to Accept or Decline an incoming Quick Share transfer,
-/// using the Material 3 GTK4/Libadwaita UI when available (with `zenity` fallback).
+/// using the native Rust `eframe`/`egui` UI (with `zenity` fallback).
 pub fn prompt_accept_transfer(sender_name: &str, pin_code: &str, files: &[FileOffer]) -> bool {
-    if let Some(ui_script) = find_ui_script() {
-        let files_json: Vec<serde_json::Value> = files
-            .iter()
-            .map(|f| {
-                serde_json::json!({
-                    "name": f.name,
-                    "size_human": format_bytes(f.size),
-                })
-            })
-            .collect();
+    if let Ok(exe) = std::env::current_exe() {
         let payload = serde_json::json!({
-            "sender_name": sender_name,
-            "pin_code": pin_code,
-            "files": files_json,
+            "sender": sender_name,
+            "pin": pin_code,
+            "files": files,
         })
         .to_string();
-        if let Ok(status) = std::process::Command::new("python3")
-            .arg(&ui_script)
-            .arg("prompt")
-            .arg("--payload")
-            .arg(&payload)
+        if let Ok(status) = std::process::Command::new(exe)
+            .args(["ui-prompt", "--payload", &payload])
             .status()
         {
             return status.success();
@@ -327,39 +296,22 @@ pub enum SendModalAction {
 }
 
 /// Mobile-style Quick Share Send Modal: shows discovered Wi-Fi & Bluetooth peers
-/// using the Material 3 GTK4/Libadwaita Send Sheet (with `zenity` fallback).
+/// using the native Rust `eframe`/`egui` Send Sheet (with `zenity` fallback).
 pub fn show_send_modal(
     file_count: usize,
     wifi_peers: &[DiscoveredDevice],
     bt_peers: &[(String, String)],
 ) -> SendModalAction {
-    if let Some(ui_script) = find_ui_script() {
-        let mut peers_json = Vec::new();
-        for peer in wifi_peers {
-            peers_json.push(serde_json::json!({
-                "key": format!("wifi:{}", peer.endpoint_id),
-                "transport": "Wi-Fi",
-                "name": peer.device_name,
-            }));
-        }
-        for (addr, name) in bt_peers {
-            peers_json.push(serde_json::json!({
-                "key": format!("bt:{addr}"),
-                "transport": "Bluetooth",
-                "name": name,
-            }));
-        }
+    if let Ok(exe) = std::env::current_exe() {
         let payload = serde_json::json!({
             "file_count": file_count,
-            "peers": peers_json,
+            "wifi_peers": wifi_peers,
+            "bt_peers": bt_peers,
         })
         .to_string();
 
-        if let Ok(out) = std::process::Command::new("python3")
-            .arg(&ui_script)
-            .arg("send")
-            .arg("--payload")
-            .arg(&payload)
+        if let Ok(out) = std::process::Command::new(exe)
+            .args(["ui-send-sheet", "--payload", &payload])
             .output()
         {
             match out.status.code() {

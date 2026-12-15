@@ -12,8 +12,11 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 dirs.workspace = true
 rand.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 clap = { version = "4.5", features = ["derive", "env"] }
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = "0.3"
