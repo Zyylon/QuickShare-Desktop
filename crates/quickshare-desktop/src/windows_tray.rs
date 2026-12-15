@@ -24,7 +24,7 @@ pub fn run_windows_tray(
     let menu = Menu::new();
     let cfg = config.lock().unwrap();
     let signed_in = cfg.google_account.is_some();
-    let header = MenuItem::new(format!("{} • {}", cfg.device_name, cfg.endpoint_id), false, None);
+    let header = MenuItem::new(&cfg.device_name, false, None);
     let account_item = MenuItem::new(
         match &cfg.google_account {
             Some(acc) => format!("Sign out ({})", acc.email),

@@ -11,7 +11,7 @@ const GOOGLE_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const GOOGLE_USERINFO_URL: &str = "https://openidconnect.googleapis.com/v1/userinfo";
 const GOOGLE_CONTACTS_URL: &str =
-    "https://people.googleapis.com/v1/people/me/connections?personFields=names,emailAddresses";
+    "https://people.googleapis.com/v1/people/me/connections?personFields=names,emailAddresses,phoneNumbers&pageSize=1000";
 
 /// Persisted Google Account session used for Quick Share "Contacts" visibility.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,6 +57,8 @@ struct UserInfoResponse {
 #[derive(Debug, Deserialize)]
 struct ConnectionsResponse {
     connections: Option<Vec<PersonEntry>>,
+    #[serde(rename = "nextPageToken")]
+    next_page_token: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -64,6 +66,8 @@ struct PersonEntry {
     names: Option<Vec<NameEntry>>,
     #[serde(rename = "emailAddresses")]
     email_addresses: Option<Vec<EmailEntry>>,
+    #[serde(rename = "phoneNumbers")]
+    phone_numbers: Option<Vec<PhoneEntry>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -74,6 +78,11 @@ struct NameEntry {
 
 #[derive(Debug, Deserialize)]
 struct EmailEntry {
+    value: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PhoneEntry {
     value: Option<String>,
 }
 
@@ -121,7 +130,12 @@ pub async fn sign_in_with_google(
 
     open_browser(&auth_url)?;
 
-    let (mut stream, _) = listener.accept().await?;
+    let (mut stream, _) = tokio::time::timeout(
+        std::time::Duration::from_secs(300),
+        listener.accept(),
+    )
+    .await
+    .context("Google sign-in timed out after 5 minutes")??;
     let mut buf = vec![0u8; 4096];
     let n = stream.read(&mut buf).await?;
     let request = String::from_utf8_lossy(&buf[..n]);
@@ -132,22 +146,54 @@ pub async fn sign_in_with_google(
 
     let mut code = None;
     let mut recv_state = None;
+    let mut oauth_error = None;
+    let mut oauth_error_desc = None;
     for pair in query.split('&') {
         if let Some((k, v)) = pair.split_once('=') {
             match k {
                 "code" => code = Some(url_decode(v)),
                 "state" => recv_state = Some(url_decode(v)),
+                "error" => oauth_error = Some(url_decode(v)),
+                "error_description" => oauth_error_desc = Some(url_decode(v)),
                 _ => {}
             }
         }
     }
 
-    let html_response = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<html><body><h2>Quick Share signed in</h2><p>You can close this tab and return to Quick Share.</p></body></html>";
-    let _ = stream.write_all(html_response.as_bytes()).await;
+    if let Some(err) = oauth_error {
+        let desc = oauth_error_desc.unwrap_or_else(|| err.clone());
+        let html_err = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n\
+            <!doctype html><html><body style=\"margin:0;background:#1c1c1e;color:#f1f3f4;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;\">\
+            <div style=\"background:#252528;border:1px solid #3c4043;border-radius:18px;padding:28px 32px;max-width:420px;text-align:center;\">\
+            <h2 style=\"margin:0 0 8px;color:#f28b82;\">Sign-in cancelled</h2>\
+            <p style=\"margin:0;color:#9aa0a6;font-size:14px;\">{}</p>\
+            </div></body></html>",
+            html_escape(&desc)
+        );
+        let _ = stream.write_all(html_err.as_bytes()).await;
+        bail!("Google OAuth error: {desc}");
+    }
 
     if recv_state.as_deref() != Some(state.as_str()) {
+        let html_err = "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n\
+            <!doctype html><html><body style=\"margin:0;background:#1c1c1e;color:#f1f3f4;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;\">\
+            <div style=\"background:#252528;border:1px solid #3c4043;border-radius:18px;padding:28px 32px;max-width:420px;text-align:center;\">\
+            <h2 style=\"margin:0 0 8px;color:#f28b82;\">Security check failed</h2>\
+            <p style=\"margin:0;color:#9aa0a6;font-size:14px;\">OAuth state mismatch. Please retry sign-in from Quick Share.</p>\
+            </div></body></html>";
+        let _ = stream.write_all(html_err.as_bytes()).await;
         bail!("OAuth state mismatch");
     }
+
+    let html_response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n\
+        <!doctype html><html><body style=\"margin:0;background:#1c1c1e;color:#f1f3f4;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;\">\
+        <div style=\"background:#252528;border:1px solid #3c4043;border-radius:18px;padding:28px 32px;max-width:420px;text-align:center;\">\
+        <h2 style=\"margin:0 0 8px;color:#a8c7fa;\">Quick Share signed in</h2>\
+        <p style=\"margin:0;color:#9aa0a6;font-size:14px;\">Google Account connected. You can close this tab and return to Quick Share.</p>\
+        </div></body></html>";
+    let _ = stream.write_all(html_response.as_bytes()).await;
+
     let auth_code = code.context("OAuth callback did not contain an authorization code")?;
 
     let mut form_body = format!(
@@ -177,30 +223,104 @@ pub async fn sign_in_with_google(
     })
 }
 
-/// Fetches the user's Google Contacts for `Contacts` visibility matching.
-pub async fn fetch_trusted_contacts(account: &GoogleAccount) -> Result<Vec<TrustedContact>> {
-    let res: ConnectionsResponse =
-        curl_json_get(GOOGLE_CONTACTS_URL, &account.access_token).await?;
+/// Refreshes an expired `GoogleAccount` using its OAuth 2.0 `refresh_token`.
+pub async fn refresh_access_token(account: &GoogleAccount) -> Result<GoogleAccount> {
+    let refresh = account
+        .refresh_token
+        .as_deref()
+        .context("No refresh token available; please sign in again")?;
+    let mut form_body = format!(
+        "refresh_token={}&client_id={}&grant_type=refresh_token",
+        url_encode(refresh),
+        url_encode(&account.client_id),
+    );
+    if let Some(secret) = &account.client_secret {
+        form_body.push_str(&format!("&client_secret={}", url_encode(secret)));
+    }
+    let token_res: TokenResponse = curl_json_post(GOOGLE_TOKEN_URL, &form_body).await?;
+    Ok(GoogleAccount {
+        email: account.email.clone(),
+        display_name: account.display_name.clone(),
+        subject: account.subject.clone(),
+        access_token: token_res.access_token,
+        refresh_token: token_res.refresh_token.or_else(|| account.refresh_token.clone()),
+        expires_at_unix: now_unix() + token_res.expires_in,
+        client_id: account.client_id.clone(),
+        client_secret: account.client_secret.clone(),
+    })
+}
 
+/// Returns a valid `GoogleAccount`, automatically refreshing the access token if expired.
+pub async fn ensure_fresh_account(account: &GoogleAccount) -> Result<GoogleAccount> {
+    if account.is_expired() {
+        refresh_access_token(account).await
+    } else {
+        Ok(account.clone())
+    }
+}
+
+/// Fetches the user's Google Contacts (emails + phone numbers) for `Contacts` visibility matching.
+pub async fn fetch_trusted_contacts(account: &GoogleAccount) -> Result<Vec<TrustedContact>> {
+    let fresh = ensure_fresh_account(account).await.unwrap_or_else(|_| account.clone());
     let mut out = Vec::new();
-    for person in res.connections.unwrap_or_default() {
-        let name = person
-            .names
-            .and_then(|mut v| v.pop())
-            .and_then(|n| n.display_name)
-            .unwrap_or_default();
-        for email_entry in person.email_addresses.unwrap_or_default() {
-            if let Some(email) = email_entry.value {
-                let hash = Sha256::digest(email.to_lowercase().as_bytes()).to_vec();
-                out.push(TrustedContact {
-                    display_name: if name.is_empty() { email.clone() } else { name.clone() },
-                    email,
-                    secret_id_hash: hash,
-                });
+    let mut page_token: Option<String> = None;
+
+    loop {
+        let url = match &page_token {
+            Some(tok) => format!("{GOOGLE_CONTACTS_URL}&pageToken={}", url_encode(tok)),
+            None => GOOGLE_CONTACTS_URL.to_string(),
+        };
+        let res: ConnectionsResponse = curl_json_get(&url, &fresh.access_token).await?;
+        for person in res.connections.unwrap_or_default() {
+            let name = person
+                .names
+                .and_then(|mut v| v.pop())
+                .and_then(|n| n.display_name)
+                .unwrap_or_default();
+            for email_entry in person.email_addresses.unwrap_or_default() {
+                if let Some(email) = email_entry.value {
+                    let hash = Sha256::digest(email.trim().to_lowercase().as_bytes()).to_vec();
+                    out.push(TrustedContact {
+                        display_name: if name.is_empty() { email.clone() } else { name.clone() },
+                        email,
+                        secret_id_hash: hash,
+                    });
+                }
             }
+            for phone_entry in person.phone_numbers.unwrap_or_default() {
+                if let Some(phone) = phone_entry.value {
+                    let norm = normalize_phone_for_hash(&phone);
+                    if !norm.is_empty() {
+                        let hash = Sha256::digest(norm.as_bytes()).to_vec();
+                        out.push(TrustedContact {
+                            display_name: if name.is_empty() { phone.clone() } else { name.clone() },
+                            email: norm,
+                            secret_id_hash: hash,
+                        });
+                    }
+                }
+            }
+        }
+        match res.next_page_token {
+            Some(tok) if !tok.is_empty() => page_token = Some(tok),
+            _ => break,
         }
     }
     Ok(out)
+}
+
+fn normalize_phone_for_hash(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_digit() || *c == '+')
+        .collect()
+}
+
+fn html_escape(input: &str) -> String {
+    input
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 pub fn now_unix() -> u64 {
@@ -310,5 +430,11 @@ mod tests {
         assert!(!verifier.is_empty());
         assert!(!challenge.is_empty());
         assert_ne!(verifier, challenge);
+    }
+
+    #[test]
+    fn phone_normalization_strips_formatting() {
+        assert_eq!(normalize_phone_for_hash("+1 (415) 555-0199"), "+14155550199");
+        assert_eq!(normalize_phone_for_hash("0300-123 4567"), "03001234567");
     }
 }

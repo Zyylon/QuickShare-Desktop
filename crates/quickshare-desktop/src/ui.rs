@@ -74,20 +74,25 @@ enum BgMsg {
     ScanDone(Vec<PeerUiItem>),
     SendDone { ok: bool, msg: String },
     HotspotDone { started: bool, info: Option<HotspotInfo>, err: Option<String> },
+    LoginDone { email: Option<String>, msg: String },
 }
 
 fn apply_material3_theme(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = egui::Color32::from_rgb(0x1f, 0x1f, 0x1f);
-    visuals.window_fill = egui::Color32::from_rgb(0x1f, 0x1f, 0x1f);
-    visuals.widgets.noninteractive.bg_fill = egui::Color32::from_rgb(0x2b, 0x2b, 0x2b);
-    visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(0x30, 0x31, 0x34);
-    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(0x3c, 0x40, 0x43);
+    visuals.panel_fill = egui::Color32::TRANSPARENT;
+    visuals.window_fill = egui::Color32::from_rgb(0x1c, 0x1c, 0x1e);
+    visuals.widgets.noninteractive.bg_fill = egui::Color32::from_rgb(0x25, 0x25, 0x28);
+    visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(0x33, 0x33, 0x37);
+    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(0x3e, 0x3e, 0x43);
     visuals.widgets.active.bg_fill = egui::Color32::from_rgb(0x4a, 0x4e, 0x54);
     visuals.selection.bg_fill = egui::Color32::from_rgb(0xa8, 0xc7, 0xfa);
     visuals.selection.stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x06, 0x2e, 0x6f));
-    visuals.override_text_color = Some(egui::Color32::from_rgb(0xe3, 0xe3, 0xe3));
+    visuals.override_text_color = Some(egui::Color32::from_rgb(0xf1, 0xf3, 0xf4));
     ctx.set_visuals(visuals);
+    ctx.style_mut(|s| {
+        s.spacing.button_padding = egui::vec2(14.0, 7.0);
+        s.spacing.item_spacing = egui::vec2(8.0, 8.0);
+    });
 }
 
 fn draw_quickshare_logo(ui: &mut egui::Ui, size: f32) {
@@ -143,6 +148,56 @@ fn format_bytes(size: u64) -> String {
         format!("{:.1} KB", b / KB)
     } else {
         format!("{size} B")
+    }
+}
+
+fn format_relative_time(modified_secs: u64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let diff = now.saturating_sub(modified_secs);
+    if diff < 60 {
+        "Just now".to_string()
+    } else if diff < 3600 {
+        format!("{}m ago", diff / 60)
+    } else if diff < 86_400 {
+        format!("{}h ago", diff / 3600)
+    } else if diff < 86_400 * 7 {
+        format!("{}d ago", diff / 86_400)
+    } else {
+        format!("{}w ago", diff / (86_400 * 7))
+    }
+}
+
+fn draw_file_type_tile(ui: &mut egui::Ui, cat: HistoryFilter, bg: egui::Color32, fg: egui::Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, 11.0, bg);
+    let c = rect.center();
+    let st = egui::Stroke::new(1.6_f32, fg);
+    match cat {
+        HistoryFilter::Images => {
+            let box_r = egui::Rect::from_center_size(c, egui::vec2(18.0, 15.0));
+            p.rect_stroke(box_r, 3.0, st, egui::StrokeKind::Inside);
+            p.circle_filled(egui::pos2(c.x - 4.0, c.y - 2.8), 1.8, fg);
+            p.line_segment([egui::pos2(c.x - 6.5, c.y + 4.5), egui::pos2(c.x - 1.5, c.y - 0.5)], st);
+            p.line_segment([egui::pos2(c.x - 1.5, c.y - 0.5), egui::pos2(c.x + 2.0, c.y + 3.0)], st);
+            p.line_segment([egui::pos2(c.x + 2.0, c.y + 3.0), egui::pos2(c.x + 4.5, c.y + 0.5)], st);
+            p.line_segment([egui::pos2(c.x + 4.5, c.y + 0.5), egui::pos2(c.x + 7.0, c.y + 4.5)], st);
+        }
+        HistoryFilter::Docs => {
+            let box_r = egui::Rect::from_center_size(c, egui::vec2(15.0, 18.0));
+            p.rect_stroke(box_r, 2.5, st, egui::StrokeKind::Inside);
+            p.line_segment([egui::pos2(c.x - 4.0, c.y - 3.5), egui::pos2(c.x + 4.0, c.y - 3.5)], st);
+            p.line_segment([egui::pos2(c.x - 4.0, c.y), egui::pos2(c.x + 4.0, c.y)], st);
+            p.line_segment([egui::pos2(c.x - 4.0, c.y + 3.5), egui::pos2(c.x + 2.0, c.y + 3.5)], st);
+        }
+        _ => {
+            let box_r = egui::Rect::from_center_size(c, egui::vec2(15.0, 18.0));
+            p.rect_stroke(box_r, 2.5, st, egui::StrokeKind::Inside);
+            p.circle_filled(c, 2.0, fg);
+        }
     }
 }
 
@@ -217,29 +272,185 @@ fn open_path_in_os(path: &str) {
 
 fn card_frame() -> egui::Frame {
     egui::Frame::NONE
-        .fill(egui::Color32::from_rgb(0x2b, 0x2b, 0x2b))
+        .fill(egui::Color32::from_rgb(0x25, 0x25, 0x28))
         .corner_radius(16.0)
-        .inner_margin(16.0)
+        .inner_margin(18.0)
 }
 
 fn primary_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let btn = egui::Button::new(
         egui::RichText::new(text)
+            .size(14.0)
             .color(egui::Color32::from_rgb(0x06, 0x2e, 0x6f))
             .strong(),
     )
     .fill(egui::Color32::from_rgb(0xa8, 0xc7, 0xfa))
     .corner_radius(20.0)
-    .min_size(egui::vec2(96.0, 34.0));
+    .min_size(egui::vec2(124.0, 40.0));
     ui.add(btn)
 }
 
 fn secondary_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    let btn = egui::Button::new(egui::RichText::new(text).color(egui::Color32::from_rgb(0xe3, 0xe3, 0xe3)))
-        .fill(egui::Color32::from_rgb(0x30, 0x31, 0x34))
-        .corner_radius(20.0)
-        .min_size(egui::vec2(86.0, 34.0));
+    let btn = egui::Button::new(
+        egui::RichText::new(text)
+            .size(13.5)
+            .color(egui::Color32::from_rgb(0xf1, 0xf3, 0xf4)),
+    )
+    .fill(egui::Color32::from_rgb(0x33, 0x33, 0x37))
+    .corner_radius(19.0)
+    .min_size(egui::vec2(92.0, 36.0));
     ui.add(btn)
+}
+
+fn full_width_pill_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 38.0), egui::Sense::click());
+    let bg = if resp.hovered() {
+        egui::Color32::from_rgb(0x3e, 0x3e, 0x43)
+    } else {
+        egui::Color32::from_rgb(0x33, 0x33, 0x37)
+    };
+    ui.painter().rect_filled(rect, 19.0, bg);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        text,
+        egui::FontId::proportional(13.5),
+        egui::Color32::from_rgb(0xf1, 0xf3, 0xf4),
+    );
+    resp
+}
+
+#[derive(Clone, Copy)]
+enum TopIcon {
+    History,
+    Account,
+    Settings,
+    Minimize,
+    Close,
+}
+
+fn top_icon_button(ui: &mut egui::Ui, icon: TopIcon, active: bool, tooltip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(34.0, 34.0), egui::Sense::click());
+    let p = ui.painter();
+    let c = rect.center();
+    let bg = if active {
+        egui::Color32::from_rgb(0x1a, 0x73, 0xe8)
+    } else if resp.hovered() {
+        egui::Color32::from_rgb(0x38, 0x38, 0x3d)
+    } else {
+        egui::Color32::from_rgb(0x2a, 0x2a, 0x2e)
+    };
+    p.circle_filled(c, 17.0, bg);
+    let fg = egui::Color32::from_rgb(0xe8, 0xea, 0xed);
+    let stroke = egui::Stroke::new(1.6_f32, fg);
+
+    match icon {
+        TopIcon::Close => {
+            let d = 4.8;
+            p.line_segment([egui::pos2(c.x - d, c.y - d), egui::pos2(c.x + d, c.y + d)], stroke);
+            p.line_segment([egui::pos2(c.x + d, c.y - d), egui::pos2(c.x - d, c.y + d)], stroke);
+        }
+        TopIcon::Minimize => {
+            p.line_segment([egui::pos2(c.x - 5.5, c.y), egui::pos2(c.x + 5.5, c.y)], stroke);
+        }
+        TopIcon::History => {
+            let r = 6.8;
+            let pts: Vec<egui::Pos2> = (0..=20)
+                .map(|i| {
+                    let a = std::f32::consts::PI * (-0.75 + 1.55 * (i as f32 / 20.0));
+                    egui::pos2(c.x + r * a.cos(), c.y + r * a.sin())
+                })
+                .collect();
+            p.add(egui::Shape::line(pts, stroke));
+            // Clock hands
+            p.line_segment([c, egui::pos2(c.x, c.y - 3.8)], stroke);
+            p.line_segment([c, egui::pos2(c.x + 2.8, c.y + 1.8)], stroke);
+        }
+        TopIcon::Account => {
+            p.circle_stroke(egui::pos2(c.x, c.y - 2.6), 3.0, stroke);
+            let arc: Vec<egui::Pos2> = (0..=12)
+                .map(|i| {
+                    let a = std::f32::consts::PI * (1.1 + 0.8 * (i as f32 / 12.0));
+                    egui::pos2(c.x + 5.8 * a.cos(), c.y + 7.2 + 4.2 * a.sin())
+                })
+                .collect();
+            p.add(egui::Shape::line(arc, stroke));
+        }
+        TopIcon::Settings => {
+            p.circle_stroke(c, 3.2, stroke);
+            for i in 0..8 {
+                let a = (i as f32) * std::f32::consts::FRAC_PI_4;
+                let p1 = egui::pos2(c.x + 4.6 * a.cos(), c.y + 4.6 * a.sin());
+                let p2 = egui::pos2(c.x + 7.0 * a.cos(), c.y + 7.0 * a.sin());
+                p.line_segment([p1, p2], egui::Stroke::new(2.0_f32, fg));
+            }
+        }
+    }
+    resp.on_hover_text(tooltip)
+}
+
+fn back_icon_button(ui: &mut egui::Ui) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(34.0, 34.0), egui::Sense::click());
+    let bg = if resp.hovered() {
+        egui::Color32::from_rgb(0x38, 0x38, 0x3d)
+    } else {
+        egui::Color32::from_rgb(0x2a, 0x2a, 0x2e)
+    };
+    ui.painter().circle_filled(rect.center(), 17.0, bg);
+    let c = rect.center();
+    let stroke = egui::Stroke::new(1.8_f32, egui::Color32::from_rgb(0xe8, 0xea, 0xed));
+    ui.painter().line_segment([egui::pos2(c.x + 2.5, c.y - 5.0), egui::pos2(c.x - 2.5, c.y)], stroke);
+    ui.painter().line_segment([egui::pos2(c.x - 2.5, c.y), egui::pos2(c.x + 2.5, c.y + 5.0)], stroke);
+    resp.on_hover_text("Back")
+}
+
+fn draw_paper_plane_icon(ui: &mut egui::Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let p = ui.painter();
+    let c = rect.center();
+    let s = size * 0.42;
+    let stroke = egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(0xe8, 0xea, 0xed));
+    let tip = egui::pos2(c.x + s, c.y - s * 0.85);
+    let left = egui::pos2(c.x - s, c.y - s * 0.05);
+    let mid = egui::pos2(c.x - s * 0.1, c.y + s * 0.25);
+    let bottom = egui::pos2(c.x + s * 0.25, c.y + s);
+    p.add(egui::Shape::closed_line(vec![left, tip, bottom, mid], stroke));
+    p.line_segment([mid, tip], stroke);
+}
+
+fn draw_dashed_rounded_rect(painter: &egui::Painter, rect: egui::Rect, r: f32, stroke: egui::Stroke) {
+    let left = rect.left();
+    let right = rect.right();
+    let top = rect.top();
+    let bottom = rect.bottom();
+    let dash = 8.0_f32;
+    let gap = 6.0_f32;
+
+    let draw_seg = |a: egui::Pos2, b: egui::Pos2| {
+        painter.add(egui::Shape::dashed_line(&[a, b], stroke, dash, gap));
+    };
+    draw_seg(egui::pos2(left + r, top), egui::pos2(right - r, top));
+    draw_seg(egui::pos2(right, top + r), egui::pos2(right, bottom - r));
+    draw_seg(egui::pos2(right - r, bottom), egui::pos2(left + r, bottom));
+    draw_seg(egui::pos2(left, bottom - r), egui::pos2(left, top + r));
+
+    // Rounded corners
+    let corners = [
+        (egui::pos2(left + r, top + r), std::f32::consts::PI, 1.5 * std::f32::consts::PI),
+        (egui::pos2(right - r, top + r), 1.5 * std::f32::consts::PI, 2.0 * std::f32::consts::PI),
+        (egui::pos2(right - r, bottom - r), 0.0, 0.5 * std::f32::consts::PI),
+        (egui::pos2(left + r, bottom - r), 0.5 * std::f32::consts::PI, std::f32::consts::PI),
+    ];
+    for (center, a0, a1) in corners {
+        let pts: Vec<egui::Pos2> = (0..=8)
+            .map(|i| {
+                let a = a0 + (a1 - a0) * (i as f32 / 8.0);
+                egui::pos2(center.x + r * a.cos(), center.y + r * a.sin())
+            })
+            .collect();
+        painter.add(egui::Shape::line(pts, stroke));
+    }
 }
 
 fn expand_paths(inputs: &[PathBuf]) -> Vec<PathBuf> {
@@ -261,12 +472,58 @@ fn expand_paths(inputs: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
+fn quickshare_window_icon() -> egui::IconData {
+    const SIZE: u32 = 64;
+    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    let center = 31.5_f32;
+    let radius = 29.5_f32;
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let fx = x as f32;
+            let fy = y as f32;
+            let dx = fx - center;
+            let dy = fy - center;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist > radius + 0.5 {
+                rgba.extend_from_slice(&[0, 0, 0, 0]);
+                continue;
+            }
+            let sx = fx * 1.5;
+            let sy = fy * 1.5;
+            let in_top_arrow = ((28.0..=56.0).contains(&sx) && (36.0..=44.0).contains(&sy))
+                || ((56.0..=72.0).contains(&sx)
+                    && (40.0 - (72.0 - sx) * (13.0 / 16.0)..=40.0 + (72.0 - sx) * (13.0 / 16.0))
+                        .contains(&sy));
+            let in_bot_arrow = ((40.0..=68.0).contains(&sx) && (52.0..=60.0).contains(&sy))
+                || ((24.0..=40.0).contains(&sx)
+                    && (56.0 - (sx - 24.0) * (13.0 / 16.0)..=56.0 + (sx - 24.0) * (13.0 / 16.0))
+                        .contains(&sy));
+            let alpha = ((radius + 0.5 - dist).clamp(0.0, 1.0) * 255.0) as u8;
+            if in_top_arrow {
+                rgba.extend_from_slice(&[0xFF, 0xFF, 0xFF, alpha]);
+            } else if in_bot_arrow {
+                rgba.extend_from_slice(&[0xD3, 0xE3, 0xFD, alpha]);
+            } else {
+                rgba.extend_from_slice(&[0x1A, 0x73, 0xE8, alpha]);
+            }
+        }
+    }
+    egui::IconData {
+        rgba,
+        width: SIZE,
+        height: SIZE,
+    }
+}
+
 pub fn run_dashboard(payload: DashboardPayload, exe_path: String) {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([760.0, 500.0])
+            .with_inner_size([740.0, 480.0])
             .with_min_inner_size([640.0, 440.0])
             .with_decorations(false)
+            .with_transparent(true)
+            .with_app_id("org.quickshare.dashboard")
+            .with_icon(std::sync::Arc::new(quickshare_window_icon()))
             .with_title("Quick Share"),
         ..Default::default()
     };
@@ -284,7 +541,13 @@ struct DashboardGui {
     payload: DashboardPayload,
     exe_path: String,
     page: Page,
+    splash_start: Option<Instant>,
+    page_anim_start: Option<Instant>,
+    page_anim_dir: f32,
+    vis_dropdown_open: bool,
+    vis_dropdown_pos: egui::Pos2,
     history_filter: HistoryFilter,
+    history_search: String,
     name_input: String,
     client_id_input: String,
     selected_files: Vec<PathBuf>,
@@ -292,6 +555,7 @@ struct DashboardGui {
     selected_peer_key: Option<String>,
     scanning: bool,
     sending: bool,
+    logging_in: bool,
     send_result: Option<(bool, String)>,
     hotspot: Option<HotspotInfo>,
     toast: Option<(String, Instant)>,
@@ -307,7 +571,13 @@ impl DashboardGui {
             payload,
             exe_path,
             page: Page::Main,
+            splash_start: Some(Instant::now()),
+            page_anim_start: None,
+            page_anim_dir: 1.0,
+            vis_dropdown_open: false,
+            vis_dropdown_pos: egui::pos2(296.0, 74.0),
             history_filter: HistoryFilter::All,
+            history_search: String::new(),
             name_input,
             client_id_input: String::new(),
             selected_files: Vec::new(),
@@ -315,12 +585,31 @@ impl DashboardGui {
             selected_peer_key: None,
             scanning: false,
             sending: false,
+            logging_in: false,
             send_result: None,
             hotspot: None,
             toast: None,
             bg_tx,
             bg_rx,
         }
+    }
+
+    fn set_page(&mut self, next: Page) {
+        self.vis_dropdown_open = false;
+        if self.page != next {
+            self.page_anim_dir = if next == Page::Main { -1.0 } else { 1.0 };
+            self.page = next;
+            self.page_anim_start = Some(Instant::now());
+        }
+    }
+
+    fn set_visibility(&mut self, key: &str) {
+        self.payload.visibility = key.to_string();
+        let _ = std::process::Command::new(&self.exe_path)
+            .args(["visibility", key])
+            .spawn();
+        self.vis_dropdown_open = false;
+        self.set_toast(format!("Visibility set to {}", Self::vis_label(key)));
     }
 
     fn set_toast(&mut self, msg: impl Into<String>) {
@@ -349,7 +638,7 @@ impl DashboardGui {
             return;
         }
         self.send_result = None;
-        self.page = Page::Send;
+        self.set_page(Page::Send);
         if self.peers.is_empty() && !self.scanning {
             self.start_scan(ctx);
         }
@@ -484,6 +773,52 @@ impl DashboardGui {
         });
     }
 
+    fn start_login(&mut self, ctx: &egui::Context) {
+        if self.logging_in {
+            return;
+        }
+        self.logging_in = true;
+        self.set_toast("Opening Google Sign-In in browser...");
+        let exe = self.exe_path.clone();
+        let client_id = self.client_id_input.trim().to_string();
+        let tx = self.bg_tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let mut cmd = std::process::Command::new(&exe);
+            cmd.arg("login");
+            if !client_id.is_empty() {
+                cmd.args(["--client-id", &client_id]);
+            }
+            let out = cmd.output();
+            let msg = match out {
+                Ok(o) if o.status.success() => {
+                    let email = quickshare_core::QuickShareConfig::load_or_default()
+                        .ok()
+                        .and_then(|c| c.google_account.map(|a| a.email));
+                    let toast = match &email {
+                        Some(em) => format!("Signed in as {em}"),
+                        None => "Signed in with Google".to_string(),
+                    };
+                    BgMsg::LoginDone { email, msg: toast }
+                }
+                Ok(o) => {
+                    let err = String::from_utf8_lossy(&o.stderr);
+                    let last = err.lines().last().unwrap_or("Google sign-in failed");
+                    BgMsg::LoginDone {
+                        email: None,
+                        msg: format!("Sign-in failed: {last}"),
+                    }
+                }
+                Err(e) => BgMsg::LoginDone {
+                    email: None,
+                    msg: format!("Sign-in failed: {e}"),
+                },
+            };
+            let _ = tx.send(msg);
+            ctx.request_repaint();
+        });
+    }
+
     fn poll_bg(&mut self) {
         while let Ok(msg) = self.bg_rx.try_recv() {
             match msg {
@@ -510,12 +845,25 @@ impl DashboardGui {
                         self.set_toast("Hotspot stopped");
                     }
                 }
+                BgMsg::LoginDone { email, msg } => {
+                    self.logging_in = false;
+                    if let Some(em) = email {
+                        self.payload.google_email = Some(em);
+                        self.payload.has_client_id = true;
+                        self.payload.visibility = "contacts".to_string();
+                    }
+                    self.set_toast(msg);
+                }
             }
         }
     }
 }
 
 impl eframe::App for DashboardGui {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        egui::Rgba::TRANSPARENT.to_array()
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_bg();
 
@@ -530,228 +878,425 @@ impl eframe::App for DashboardGui {
             self.add_selected_files(dropped, ctx);
         }
 
-        // Top Bar (draggable via StartDrag)
-        egui::TopBottomPanel::top("qs_topbar")
-            .frame(egui::Frame::NONE.fill(egui::Color32::from_rgb(0x1f, 0x1f, 0x1f)).inner_margin(egui::Margin::symmetric(20, 14)))
-            .show(ctx, |ui| {
-                let top_resp = ui.horizontal(|ui| {
-                    draw_quickshare_logo(ui, 30.0);
-                    ui.add_space(6.0);
-                    ui.label(egui::RichText::new("Quick Share").size(20.0).strong());
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        // Close window (keep daemon running in tray)
-                        let close_btn = ui.add(
-                            egui::Button::new(egui::RichText::new("✕").size(15.0))
-                                .fill(egui::Color32::from_rgb(0x2b, 0x2b, 0x2b))
-                                .corner_radius(16.0)
-                                .min_size(egui::vec2(32.0, 32.0)),
-                        );
-                        if close_btn.on_hover_text("Close window (keep running in tray)").clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
-
-                        // Minimize to tray
-                        let min_btn = ui.add(
-                            egui::Button::new(egui::RichText::new("—").size(14.0))
-                                .fill(egui::Color32::from_rgb(0x2b, 0x2b, 0x2b))
-                                .corner_radius(16.0)
-                                .min_size(egui::vec2(32.0, 32.0)),
-                        );
-                        if min_btn.on_hover_text("Minimize to tray").clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
-
-                        ui.separator();
-
-                        if ui
-                            .add(
-                                egui::Button::new(egui::RichText::new("⚙").size(16.0))
-                                    .fill(egui::Color32::from_rgb(0x2b, 0x2b, 0x2b))
-                                    .corner_radius(16.0)
-                                    .min_size(egui::vec2(32.0, 32.0)),
-                            )
-                            .on_hover_text("Settings")
-                            .clicked()
-                        {
-                            self.page = if self.page == Page::Settings {
-                                Page::Main
-                            } else {
-                                Page::Settings
-                            };
-                        }
-
-                        let acct_label = self
-                            .payload
-                            .google_email
-                            .as_ref()
-                            .and_then(|e| e.chars().next())
-                            .map(|c| c.to_uppercase().to_string())
-                            .unwrap_or_else(|| "👤".to_string());
-                        if ui
-                            .add(
-                                egui::Button::new(egui::RichText::new(acct_label).size(14.0).strong())
-                                    .fill(if self.payload.google_email.is_some() {
-                                        egui::Color32::from_rgb(0x1a, 0x73, 0xe8)
-                                    } else {
-                                        egui::Color32::from_rgb(0x2b, 0x2b, 0x2b)
-                                    })
-                                    .corner_radius(16.0)
-                                    .min_size(egui::vec2(32.0, 32.0)),
-                            )
-                            .on_hover_text("Google Account")
-                            .clicked()
-                        {
-                            self.page = Page::Settings;
-                        }
-
-                        if ui
-                            .add(
-                                egui::Button::new(egui::RichText::new("🕒").size(15.0))
-                                    .fill(egui::Color32::from_rgb(0x2b, 0x2b, 0x2b))
-                                    .corner_radius(16.0)
-                                    .min_size(egui::vec2(32.0, 32.0)),
-                            )
-                            .on_hover_text("Received files history")
-                            .clicked()
-                        {
-                            self.page = if self.page == Page::History {
-                                Page::Main
-                            } else {
-                                Page::History
-                            };
-                        }
-                    });
-                });
-
-                if top_resp.response.interact(egui::Sense::drag()).drag_started() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                }
-            });
+        // Outer rounded Material 3 window container
+        let outer_frame = egui::Frame::NONE
+            .fill(egui::Color32::from_rgb(0x1c, 0x1c, 0x1e))
+            .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x2f, 0x30, 0x34)))
+            .corner_radius(18.0)
+            .inner_margin(egui::Margin::symmetric(20, 16));
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(egui::Color32::from_rgb(0x1f, 0x1f, 0x1f)).inner_margin(egui::Margin::symmetric(20, 8)))
+            .frame(egui::Frame::NONE.fill(egui::Color32::TRANSPARENT))
             .show(ctx, |ui| {
-                match self.page {
-                    Page::Main => self.ui_main(ui, ctx),
-                    Page::Send => self.ui_send(ui, ctx),
-                    Page::History => self.ui_history(ui),
-                    Page::Settings => self.ui_settings(ui),
-                }
+                outer_frame.show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    // Top Bar (only empty header space is draggable, never overlapping buttons)
+                    ui.horizontal(|ui| {
+                        draw_quickshare_logo(ui, 28.0);
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new("Quick Share").size(19.0).strong());
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if top_icon_button(ui, TopIcon::Close, false, "Close window (keep running in tray)").clicked() {
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            }
+                            ui.add_space(4.0);
+                            if top_icon_button(ui, TopIcon::Minimize, false, "Minimize to tray").clicked() {
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            }
+                            ui.add_space(6.0);
+                            let (sep_rect, _) = ui.allocate_exact_size(egui::vec2(1.0, 20.0), egui::Sense::hover());
+                            ui.painter().line_segment(
+                                [sep_rect.center_top(), sep_rect.center_bottom()],
+                                egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x36, 0x37, 0x3b)),
+                            );
+                            ui.add_space(6.0);
+                            if top_icon_button(ui, TopIcon::Settings, self.page == Page::Settings, "Settings").clicked() {
+                                let target = if self.page == Page::Settings {
+                                    Page::Main
+                                } else {
+                                    Page::Settings
+                                };
+                                self.set_page(target);
+                            }
+                            ui.add_space(4.0);
+                            if self.payload.google_email.is_some() {
+                                let initial = self
+                                    .payload
+                                    .google_email
+                                    .as_ref()
+                                    .and_then(|e| e.chars().next())
+                                    .map(|c| c.to_uppercase().to_string())
+                                    .unwrap_or_else(|| "G".to_string());
+                                let (rect, resp) = ui.allocate_exact_size(egui::vec2(34.0, 34.0), egui::Sense::click());
+                                ui.painter().circle_filled(rect.center(), 17.0, egui::Color32::from_rgb(0x1a, 0x73, 0xe8));
+                                ui.painter().text(
+                                    rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    initial,
+                                    egui::FontId::proportional(14.0),
+                                    egui::Color32::WHITE,
+                                );
+                                if resp.on_hover_text("Google Account").clicked() {
+                                    self.set_page(Page::Settings);
+                                }
+                            } else if top_icon_button(ui, TopIcon::Account, false, "Google Account").clicked() {
+                                self.set_page(Page::Settings);
+                            }
+                            ui.add_space(4.0);
+                            if top_icon_button(ui, TopIcon::History, self.page == Page::History, "Received files history").clicked() {
+                                let target = if self.page == Page::History {
+                                    Page::Main
+                                } else {
+                                    Page::History
+                                };
+                                self.set_page(target);
+                            }
+
+                            let drag_w = ui.available_width().max(1.0);
+                            let (_, drag_resp) = ui.allocate_exact_size(egui::vec2(drag_w, 34.0), egui::Sense::drag());
+                            if drag_resp.drag_started() {
+                                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                            }
+                        });
+                    });
+
+                    ui.add_space(14.0);
+
+                    // Smooth cubic-out page transition (slide + fade)
+                    let (anim_alpha, anim_slide) = if let Some(start) = self.page_anim_start {
+                        let t = (start.elapsed().as_secs_f32() / 0.18_f32).clamp(0.0, 1.0);
+                        let ease = 1.0_f32 - (1.0_f32 - t).powi(3);
+                        if t < 1.0 {
+                            ctx.request_repaint();
+                        } else {
+                            self.page_anim_start = None;
+                        }
+                        (ease, (1.0_f32 - ease) * 18.0_f32 * self.page_anim_dir)
+                    } else {
+                        (1.0_f32, 0.0_f32)
+                    };
+
+                    let splash_elapsed = self.splash_start.map(|s| s.elapsed().as_secs_f32());
+                    if splash_elapsed.is_none_or(|e| e >= 0.85) {
+                        let page_rect = ui.available_rect_before_wrap().translate(egui::vec2(anim_slide, 0.0));
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(page_rect), |ui| {
+                            ui.set_opacity(anim_alpha);
+                            match self.page {
+                                Page::Main => self.ui_main(ui, ctx),
+                                Page::Send => self.ui_send(ui, ctx),
+                                Page::History => self.ui_history(ui, ctx),
+                                Page::Settings => self.ui_settings(ui, ctx),
+                            }
+                        });
+                    }
+                });
             });
 
-        // Toast overlay
-        if let Some((msg, until)) = &self.toast {
-            if Instant::now() < *until {
-                egui::Area::new(egui::Id::new("qs_toast"))
-                    .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -18.0))
-                    .show(ctx, |ui| {
-                        egui::Frame::NONE
-                            .fill(egui::Color32::from_rgb(0x30, 0x31, 0x34))
-                            .corner_radius(18.0)
-                            .inner_margin(egui::Margin::symmetric(16, 8))
-                            .show(ui, |ui| {
-                                ui.label(egui::RichText::new(msg).size(13.0));
-                            });
-                    });
+        // First-open Splash Screen overlay (Foreground layer so nothing bleeds through)
+        if let Some(start) = self.splash_start {
+            let elapsed = start.elapsed().as_secs_f32();
+            if elapsed >= 1.25 {
+                self.splash_start = None;
             } else {
-                self.toast = None;
+                ctx.request_repaint();
+                let fade_out = if elapsed > 0.85 {
+                    1.0_f32 - ((elapsed - 0.85) / 0.40_f32).clamp(0.0, 1.0)
+                } else {
+                    1.0_f32
+                };
+                let scale_t = (elapsed / 0.38_f32).clamp(0.0, 1.0);
+                let scale_ease = 1.0_f32 - (1.0_f32 - scale_t).powi(3);
+                let text_t = ((elapsed - 0.16) / 0.30_f32).clamp(0.0, 1.0);
+                let pulse = 0.5_f32 - 0.5_f32 * (elapsed * std::f32::consts::TAU * 1.4_f32).cos();
+                let screen = ctx.screen_rect();
+
+                egui::Area::new(egui::Id::new("qs_splash_overlay"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(screen.min)
+                    .show(ctx, |ui| {
+                        ui.set_opacity(fade_out);
+                        let (full_rect, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+                        ui.painter().rect_filled(
+                            full_rect,
+                            18.0,
+                            egui::Color32::from_rgb(0x1c, 0x1c, 0x1e),
+                        );
+                        ui.painter().rect_stroke(
+                            full_rect,
+                            18.0,
+                            egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x2f, 0x30, 0x34)),
+                            egui::StrokeKind::Inside,
+                        );
+
+                        let c = full_rect.center() - egui::vec2(0.0, 18.0);
+                        let halo_r = (42.0_f32 + pulse * 14.0_f32) * scale_ease;
+                        let halo_alpha = (55.0_f32 * (1.0_f32 - pulse * 0.5_f32)) as u8;
+                        ui.painter().circle_filled(
+                            c,
+                            halo_r,
+                            egui::Color32::from_rgba_unmultiplied(0x1a, 0x73, 0xe8, halo_alpha),
+                        );
+
+                        let logo_size = 64.0_f32 * (0.68_f32 + 0.32_f32 * scale_ease);
+                        let logo_rect = egui::Rect::from_center_size(c, egui::vec2(logo_size, logo_size));
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(logo_rect), |ui| {
+                            draw_quickshare_logo(ui, logo_size);
+                        });
+
+                        let text_alpha = (255.0_f32 * text_t) as u8;
+                        ui.painter().text(
+                            c + egui::vec2(0.0, 56.0),
+                            egui::Align2::CENTER_CENTER,
+                            "Quick Share",
+                            egui::FontId::proportional(22.0),
+                            egui::Color32::from_rgba_unmultiplied(0xf1, 0xf3, 0xf4, text_alpha),
+                        );
+                        ui.painter().text(
+                            c + egui::vec2(0.0, 82.0),
+                            egui::Align2::CENTER_CENTER,
+                            "Preparing nearby sharing...",
+                            egui::FontId::proportional(13.0),
+                            egui::Color32::from_rgba_unmultiplied(0x9a, 0xa0, 0xa6, text_alpha),
+                        );
+
+                        if resp.clicked() {
+                            self.splash_start = None;
+                        }
+                    });
             }
+        }
+
+        // Side / anchored visibility dropdown popover
+        let dd_t = ctx.animate_bool(egui::Id::new("qs_vis_dd_anim"), self.vis_dropdown_open);
+        if dd_t > 0.01 {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.vis_dropdown_open = false;
+            }
+            let dd_pos = self.vis_dropdown_pos + egui::vec2((1.0_f32 - dd_t) * -10.0_f32, 0.0);
+            let dd_resp = egui::Area::new(egui::Id::new("qs_vis_dropdown"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(dd_pos)
+                .show(ctx, |ui| {
+                    ui.set_opacity(dd_t);
+                    egui::Frame::NONE
+                        .fill(egui::Color32::from_rgb(0x2b, 0x2b, 0x2f))
+                        .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x3e, 0x3e, 0x43)))
+                        .corner_radius(16.0)
+                        .inner_margin(12.0)
+                        .shadow(egui::Shadow {
+                            offset: [0, 8],
+                            blur: 20,
+                            spread: 2,
+                            color: egui::Color32::from_black_alpha(120),
+                        })
+                        .show(ui, |ui| {
+                            ui.set_width(276.0);
+                            ui.label(
+                                egui::RichText::new("Who can share with you")
+                                    .size(12.5)
+                                    .color(egui::Color32::from_rgb(0x9a, 0xa0, 0xa6))
+                                    .strong(),
+                            );
+                            ui.add_space(6.0);
+                            let signed_in = self.payload.google_email.is_some();
+                            for (key, title, subtitle) in [
+                                ("everyone", "Everyone", "Anyone nearby can share"),
+                                ("everyone10m", "Everyone for 10 min", "Temporarily visible, then reverts"),
+                                ("contacts", "Contacts only", "Requires Google account sign-in"),
+                                ("hidden", "Hidden", "No one can see this device"),
+                            ] {
+                                let active = self.payload.visibility == key
+                                    || (self.payload.visibility == "everyone_for10_minutes" && key == "everyone10m");
+                                let enabled = key != "contacts" || signed_in;
+                                let (row_rect, row_resp) = ui.allocate_exact_size(
+                                    egui::vec2(276.0, 44.0),
+                                    if enabled { egui::Sense::click() } else { egui::Sense::hover() },
+                                );
+                                if enabled && (row_resp.hovered() || active) {
+                                    let fill = if active {
+                                        egui::Color32::from_rgb(0x33, 0x3a, 0x48)
+                                    } else {
+                                        egui::Color32::from_rgb(0x35, 0x35, 0x3a)
+                                    };
+                                    ui.painter().rect_filled(row_rect, 10.0, fill);
+                                }
+                                let radio_c = egui::pos2(row_rect.left() + 16.0, row_rect.center().y);
+                                if active {
+                                    ui.painter().circle_filled(radio_c, 8.0, egui::Color32::from_rgb(0x1a, 0x73, 0xe8));
+                                    ui.painter().circle_filled(radio_c, 3.2, egui::Color32::WHITE);
+                                } else {
+                                    let col = if enabled {
+                                        egui::Color32::from_rgb(0x74, 0x77, 0x7f)
+                                    } else {
+                                        egui::Color32::from_rgb(0x4a, 0x4d, 0x52)
+                                    };
+                                    ui.painter().circle_stroke(radio_c, 7.5, egui::Stroke::new(1.6_f32, col));
+                                }
+                                let t_col = if enabled {
+                                    egui::Color32::from_rgb(0xf1, 0xf3, 0xf4)
+                                } else {
+                                    egui::Color32::from_rgb(0x74, 0x77, 0x7f)
+                                };
+                                let s_col = if enabled {
+                                    egui::Color32::from_rgb(0x9a, 0xa0, 0xa6)
+                                } else {
+                                    egui::Color32::from_rgb(0x5f, 0x63, 0x68)
+                                };
+                                ui.painter().text(
+                                    egui::pos2(row_rect.left() + 36.0, row_rect.center().y - 7.5),
+                                    egui::Align2::LEFT_CENTER,
+                                    title,
+                                    egui::FontId::proportional(13.5),
+                                    t_col,
+                                );
+                                ui.painter().text(
+                                    egui::pos2(row_rect.left() + 36.0, row_rect.center().y + 8.5),
+                                    egui::Align2::LEFT_CENTER,
+                                    subtitle,
+                                    egui::FontId::proportional(11.5),
+                                    s_col,
+                                );
+                                if enabled && row_resp.clicked() {
+                                    self.set_visibility(key);
+                                }
+                            }
+                        });
+                });
+            if self.vis_dropdown_open
+                && ctx.input(|i| i.pointer.any_click())
+                && !dd_resp.response.hovered()
+                && dd_t > 0.5
+            {
+                self.vis_dropdown_open = false;
+            }
+        }
+
+        // Animated Toast overlay
+        let toast_active = self.toast.as_ref().is_some_and(|(_, until)| Instant::now() < *until);
+        if !toast_active {
+            self.toast = None;
+        }
+        let toast_t = ctx.animate_bool(egui::Id::new("qs_toast_anim"), toast_active);
+        if toast_t > 0.01
+            && let Some((msg, _)) = &self.toast
+        {
+            let y_off = -18.0_f32 + (1.0_f32 - toast_t) * 14.0_f32;
+            egui::Area::new(egui::Id::new("qs_toast"))
+                .order(egui::Order::Tooltip)
+                .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, y_off))
+                .show(ctx, |ui| {
+                    ui.set_opacity(toast_t);
+                    egui::Frame::NONE
+                        .fill(egui::Color32::from_rgb(0x30, 0x31, 0x34))
+                        .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x45, 0x47, 0x4c)))
+                        .corner_radius(18.0)
+                        .inner_margin(egui::Margin::symmetric(16, 8))
+                        .show(ui, |ui| {
+                            ui.label(egui::RichText::new(msg).size(13.0));
+                        });
+                });
         }
     }
 }
 
 impl DashboardGui {
     fn ui_main(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.columns(2, |cols| {
-            // Left column: Receiving status + Received files
-            cols[0].set_max_width(275.0);
-            card_frame().show(&mut cols[0], |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(egui::RichText::new("Receiving status").size(13.0).color(egui::Color32::from_rgb(0x9a, 0xa0, 0xa6)));
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(Self::vis_label(&self.payload.visibility)).size(16.0).strong());
-                ui.add_space(2.0);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "Visible as {} • ID {}",
-                        self.payload.device_name, self.payload.endpoint_id
-                    ))
-                    .size(13.0)
-                    .color(egui::Color32::from_rgb(0x9a, 0xa0, 0xa6)),
-                );
-                ui.add_space(10.0);
-                if secondary_button(ui, "Change visibility").clicked() {
-                    self.page = Page::Settings;
-                }
-            });
-
-            cols[0].add_space(12.0);
-            card_frame().show(&mut cols[0], |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(egui::RichText::new("Received files").size(16.0).strong());
-                ui.add_space(4.0);
-                let count = self.payload.recent_files.len();
-                let sub = if count > 0 {
-                    format!("{count} file{} in Downloads/Quick Share", if count == 1 { "" } else { "s" })
-                } else {
-                    "Saved to Downloads/Quick Share".to_string()
-                };
-                ui.label(egui::RichText::new(sub).size(13.0).color(egui::Color32::from_rgb(0x9a, 0xa0, 0xa6)));
-                ui.add_space(10.0);
-                if secondary_button(ui, "Open Folder").clicked() {
-                    open_path_in_os(&self.payload.download_dir);
-                }
-            });
-
-            // Right column: Drop zone
-            let avail = cols[1].available_size();
-            let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
-            let border_color = if hovering {
-                egui::Color32::from_rgb(0xa8, 0xc7, 0xfa)
-            } else {
-                egui::Color32::from_rgb(0x5f, 0x63, 0x68)
-            };
-            let bg_color = if hovering {
-                egui::Color32::from_rgb(0x28, 0x35, 0x4d)
-            } else {
-                egui::Color32::from_rgb(0x25, 0x26, 0x28)
-            };
-            egui::Frame::NONE
-                .fill(bg_color)
-                .stroke(egui::Stroke::new(2.0_f32, border_color))
-                .corner_radius(20.0)
-                .inner_margin(24.0)
-                .show(&mut cols[1], |ui| {
-                    ui.set_min_size(egui::vec2(avail.x - 4.0, (avail.y - 16.0).max(280.0)));
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(70.0);
-                        ui.label(egui::RichText::new("📤").size(38.0));
-                        ui.add_space(8.0);
-                        ui.label(egui::RichText::new("Drop files or folders to send").size(17.0).strong());
+        let total_avail = ui.available_size();
+        ui.horizontal_top(|ui| {
+            // Left column: fixed 265px width
+            ui.allocate_ui_with_layout(
+                egui::vec2(265.0, total_avail.y),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    let vis_card = card_frame().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(egui::RichText::new("Receiving status").size(12.5).color(egui::Color32::from_rgb(0x9a, 0xa0, 0xa6)));
                         ui.add_space(4.0);
+                        ui.label(egui::RichText::new(Self::vis_label(&self.payload.visibility)).size(16.5).strong());
+                        ui.add_space(2.0);
                         ui.label(
-                            egui::RichText::new("Share photos, videos, or documents with nearby devices")
-                                .size(13.0)
+                            egui::RichText::new(format!("Visible as {}", self.payload.device_name))
+                                .size(12.5)
                                 .color(egui::Color32::from_rgb(0x9a, 0xa0, 0xa6)),
                         );
-                        ui.add_space(16.0);
-                        if primary_button(ui, "Select files").clicked()
-                            && let Some(files) = rfd::FileDialog::new().set_title("Select files to share").pick_files()
-                        {
-                            self.add_selected_files(files, ctx);
+                        ui.add_space(14.0);
+                        full_width_pill_button(ui, "Change visibility")
+                    });
+                    if vis_card.inner.clicked() {
+                        self.vis_dropdown_pos = egui::pos2(vis_card.response.rect.right() + 14.0, vis_card.response.rect.top());
+                        self.vis_dropdown_open = !self.vis_dropdown_open;
+                    }
+
+                    ui.add_space(14.0);
+                    card_frame().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(egui::RichText::new("Received files").size(16.0).strong());
+                        ui.add_space(4.0);
+                        let count = self.payload.recent_files.len();
+                        let dir_name = Path::new(&self.payload.download_dir)
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("Quick Share");
+                        let sub = if count > 0 {
+                            format!("{count} file{} in {dir_name}", if count == 1 { "" } else { "s" })
+                        } else {
+                            format!("Saved to {dir_name}")
+                        };
+                        ui.label(egui::RichText::new(sub).size(12.5).color(egui::Color32::from_rgb(0x9a, 0xa0, 0xa6)));
+                        ui.add_space(14.0);
+                        if full_width_pill_button(ui, "Open Folder").clicked() {
+                            open_path_in_os(&self.payload.download_dir);
                         }
                     });
+                },
+            );
+
+            ui.add_space(16.0);
+
+            // Right column: Dashed Drop Zone filling remaining width & height
+            let drop_size = egui::vec2(ui.available_width(), total_avail.y.max(300.0));
+            let (drop_rect, _) = ui.allocate_exact_size(drop_size, egui::Sense::hover());
+            let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
+            let hover_t = ctx.animate_bool(egui::Id::new("qs_drop_hover"), hovering);
+            let lerp = |a: u8, b: u8| -> u8 { ((a as f32) + ((b as f32) - (a as f32)) * hover_t).round() as u8 };
+            let border_color = egui::Color32::from_rgb(lerp(0x4a, 0xa8), lerp(0x4d, 0xc7), lerp(0x52, 0xfa));
+            let bg_color = egui::Color32::from_rgb(lerp(0x22, 0x28), lerp(0x22, 0x35), lerp(0x25, 0x4d));
+            ui.painter().rect_filled(drop_rect, 18.0, bg_color);
+            draw_dashed_rounded_rect(ui.painter(), drop_rect, 18.0, egui::Stroke::new(1.8_f32, border_color));
+
+            let content_rect = drop_rect.shrink(24.0);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect), |ui| {
+                ui.vertical_centered(|ui| {
+                    let top_pad = ((content_rect.height() - 175.0) * 0.45).max(32.0);
+                    ui.add_space(top_pad);
+                    draw_paper_plane_icon(ui, 44.0);
+                    ui.add_space(14.0);
+                    ui.label(egui::RichText::new("Drop files or folders to send").size(16.5).strong());
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new("Share photos, videos, or documents with nearby devices")
+                            .size(12.5)
+                            .color(egui::Color32::from_rgb(0x9a, 0xa0, 0xa6)),
+                    );
+                    ui.add_space(18.0);
+                    if primary_button(ui, "Select files").clicked()
+                        && let Some(files) = rfd::FileDialog::new().set_title("Select files to share").pick_files()
+                    {
+                        self.add_selected_files(files, ctx);
+                    }
                 });
+            });
         });
     }
 
     fn ui_send(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.horizontal(|ui| {
-            if secondary_button(ui, "← Back").clicked() {
-                self.page = Page::Main;
+            if back_icon_button(ui).clicked() {
+                self.set_page(Page::Main);
             }
-            ui.label(egui::RichText::new("Send Files").size(19.0).strong());
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new("Send Files").size(18.5).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if secondary_button(ui, "Add files").clicked()
                     && let Some(files) = rfd::FileDialog::new().set_title("Add files").pick_files()
@@ -831,7 +1376,7 @@ impl DashboardGui {
                 if let Some(rm) = to_remove {
                     self.selected_files.retain(|p| p != &rm);
                     if self.selected_files.is_empty() {
-                        self.page = Page::Main;
+                        self.set_page(Page::Main);
                     }
                 }
             });
@@ -909,96 +1454,173 @@ impl DashboardGui {
         });
     }
 
-    fn ui_history(&mut self, ui: &mut egui::Ui) {
+    fn ui_history(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.horizontal(|ui| {
-            if secondary_button(ui, "← Back").clicked() {
-                self.page = Page::Main;
+            if back_icon_button(ui).clicked() {
+                self.set_page(Page::Main);
             }
-            ui.label(egui::RichText::new("Received Files").size(19.0).strong());
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new("Received Files").size(18.5).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if secondary_button(ui, "Open Folder").clicked() {
                     open_path_in_os(&self.payload.download_dir);
                 }
             });
         });
-        ui.add_space(8.0);
+        ui.add_space(10.0);
 
+        // Filter chips + inline search box
         ui.horizontal(|ui| {
+            ui.spacing_mut().button_padding = egui::vec2(14.0, 7.0);
+            ui.spacing_mut().item_spacing.x = 8.0;
             for (f, lbl) in [
                 (HistoryFilter::All, "All"),
                 (HistoryFilter::Images, "Images"),
                 (HistoryFilter::Docs, "PDFs & Docs"),
                 (HistoryFilter::Other, "Other"),
             ] {
+                let count = self
+                    .payload
+                    .recent_files
+                    .iter()
+                    .filter(|rf| f == HistoryFilter::All || file_category(&rf.name) == f)
+                    .count();
+                let chip_text = if count > 0 {
+                    format!("{lbl} ({count})")
+                } else {
+                    lbl.to_string()
+                };
                 let active = self.history_filter == f;
                 let btn = egui::Button::new(
-                    egui::RichText::new(lbl).color(if active {
-                        egui::Color32::from_rgb(0x06, 0x2e, 0x6f)
-                    } else {
-                        egui::Color32::from_rgb(0xc4, 0xc7, 0xc5)
-                    }),
+                    egui::RichText::new(chip_text)
+                        .size(12.5)
+                        .color(if active {
+                            egui::Color32::from_rgb(0x06, 0x2e, 0x6f)
+                        } else {
+                            egui::Color32::from_rgb(0xc4, 0xc7, 0xc5)
+                        })
+                        .strong(),
                 )
                 .fill(if active {
                     egui::Color32::from_rgb(0xa8, 0xc7, 0xfa)
                 } else {
-                    egui::Color32::from_rgb(0x2b, 0x2b, 0x2b)
+                    egui::Color32::from_rgb(0x2a, 0x2a, 0x2e)
                 })
-                .corner_radius(16.0);
+                .corner_radius(16.0)
+                .min_size(egui::vec2(0.0, 32.0));
                 if ui.add(btn).clicked() {
                     self.history_filter = f;
                 }
             }
-        });
-        ui.add_space(10.0);
 
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            let filtered: Vec<&RecentFileItem> = self
-                .payload
-                .recent_files
-                .iter()
-                .filter(|rf| self.history_filter == HistoryFilter::All || file_category(&rf.name) == self.history_filter)
-                .collect();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let search_w = ui.available_width().clamp(130.0, 210.0);
+                egui::Frame::NONE
+                    .fill(egui::Color32::from_rgb(0x1c, 0x1c, 0x1e))
+                    .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x3c, 0x40, 0x43)))
+                    .corner_radius(16.0)
+                    .inner_margin(egui::Margin::symmetric(12, 6))
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.history_search)
+                                .frame(false)
+                                .hint_text("Search files...")
+                                .desired_width(search_w - 24.0),
+                        );
+                    });
+            });
+        });
+        ui.add_space(12.0);
+
+        let query = self.history_search.trim().to_ascii_lowercase();
+        let filtered: Vec<RecentFileItem> = self
+            .payload
+            .recent_files
+            .iter()
+            .filter(|rf| self.history_filter == HistoryFilter::All || file_category(&rf.name) == self.history_filter)
+            .filter(|rf| query.is_empty() || rf.name.to_ascii_lowercase().contains(&query))
+            .cloned()
+            .collect();
+
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if filtered.is_empty() {
                 card_frame().show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(egui::RichText::new("No matching received files").strong());
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(18.0);
+                        ui.label(egui::RichText::new("No matching received files").size(15.0).strong());
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(if query.is_empty() {
+                                "Files you receive via Quick Share or AirDrop will appear here"
+                            } else {
+                                "Try a different search term or category filter"
+                            })
+                            .size(12.5)
+                            .color(egui::Color32::from_rgb(0x9a, 0xa0, 0xa6)),
+                        );
+                        ui.add_space(18.0);
+                    });
                 });
             } else {
-                for rf in filtered {
-                    let (tag, bg, fg) = file_badge(&rf.name);
+                for rf in &filtered {
+                    let (_, bg, fg) = file_badge(&rf.name);
+                    let cat = file_category(&rf.name);
+                    let rel = format_relative_time(rf.modified);
                     card_frame().show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            egui::Frame::NONE.fill(bg).corner_radius(10.0).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
-                                ui.label(egui::RichText::new(tag).color(fg).strong());
-                            });
+                            draw_file_type_tile(ui, cat, bg, fg);
+                            ui.add_space(10.0);
                             ui.vertical(|ui| {
-                                ui.label(egui::RichText::new(&rf.name).strong());
-                                ui.label(egui::RichText::new(format_bytes(rf.size)).size(12.0).color(egui::Color32::from_rgb(0x9a, 0xa0, 0xa6)));
+                                ui.add(
+                                    egui::Label::new(egui::RichText::new(&rf.name).size(14.5).strong())
+                                        .truncate(),
+                                );
+                                ui.add_space(2.0);
+                                ui.label(
+                                    egui::RichText::new(format!("{} • {rel}", format_bytes(rf.size)))
+                                        .size(12.0)
+                                        .color(egui::Color32::from_rgb(0x9a, 0xa0, 0xa6)),
+                                );
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if secondary_button(ui, "Open").clicked() {
                                     open_path_in_os(&rf.path);
                                 }
+                                ui.add_space(6.0);
+                                let share_btn = egui::Button::new(
+                                    egui::RichText::new("Share")
+                                        .size(13.0)
+                                        .color(egui::Color32::from_rgb(0xa8, 0xc7, 0xfa)),
+                                )
+                                .fill(egui::Color32::from_rgb(0x28, 0x35, 0x4d))
+                                .corner_radius(18.0)
+                                .min_size(egui::vec2(72.0, 34.0));
+                                if ui.add(share_btn).on_hover_text("Forward to a nearby device").clicked() {
+                                    self.selected_files.clear();
+                                    self.add_selected_files(vec![PathBuf::from(&rf.path)], ctx);
+                                }
                             });
                         });
                     });
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                 }
             }
         });
     }
 
-    fn ui_settings(&mut self, ui: &mut egui::Ui) {
+    fn ui_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.horizontal(|ui| {
-            if secondary_button(ui, "← Back").clicked() {
-                self.page = Page::Main;
+            if back_icon_button(ui).clicked() {
+                self.set_page(Page::Main);
             }
-            ui.label(egui::RichText::new("Settings").size(19.0).strong());
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new("Settings").size(18.5).strong());
         });
-        ui.add_space(10.0);
+        ui.add_space(12.0);
 
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             // Google Account card
             card_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -1006,16 +1628,17 @@ impl DashboardGui {
                     ui.vertical(|ui| {
                         ui.label(
                             egui::RichText::new(self.payload.google_email.as_deref().unwrap_or("Google Account"))
-                                .size(15.0)
+                                .size(15.5)
                                 .strong(),
                         );
+                        ui.add_space(2.0);
                         ui.label(
                             egui::RichText::new(if self.payload.google_email.is_some() {
                                 "Signed in • Contacts visibility enabled"
                             } else {
                                 "Not signed in • Sign in to enable Contacts visibility"
                             })
-                            .size(12.0)
+                            .size(12.5)
                             .color(egui::Color32::from_rgb(0x9a, 0xa0, 0xa6)),
                         );
                     });
@@ -1023,42 +1646,90 @@ impl DashboardGui {
                         if self.payload.google_email.is_some() {
                             if secondary_button(ui, "Sign out").clicked() {
                                 let _ = std::process::Command::new(&self.exe_path).arg("logout").spawn();
+                                self.payload.google_email = None;
+                                if self.payload.visibility == "contacts" {
+                                    self.payload.visibility = "everyone".to_string();
+                                }
                                 self.set_toast("Signed out of Google account");
                             }
+                        } else if self.logging_in {
+                            ui.spinner();
+                            ui.label(
+                                egui::RichText::new("Waiting for browser...")
+                                    .size(12.5)
+                                    .color(egui::Color32::from_rgb(0x9a, 0xa0, 0xa6)),
+                            );
                         } else if primary_button(ui, "Sign in").clicked() {
                             if !self.payload.has_client_id && self.client_id_input.trim().is_empty() {
-                                self.set_toast("Enter a Google OAuth Client ID first");
+                                self.set_toast("Paste a Google OAuth Client ID below first");
                             } else {
-                                let mut cmd = std::process::Command::new(&self.exe_path);
-                                cmd.arg("login");
-                                if !self.client_id_input.trim().is_empty() {
-                                    cmd.args(["--client-id", self.client_id_input.trim()]);
-                                }
-                                let _ = cmd.spawn();
-                                self.set_toast("Opening Google Sign-In in browser...");
+                                self.start_login(ctx);
                             }
                         }
                     });
                 });
                 if self.payload.google_email.is_none() && !self.payload.has_client_id {
-                    ui.add_space(6.0);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.client_id_input)
-                            .hint_text("Google OAuth Client ID (for Contacts visibility)")
-                            .desired_width(ui.available_width()),
-                    );
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        let input_w = (ui.available_width() - 142.0).max(160.0);
+                        egui::Frame::NONE
+                            .fill(egui::Color32::from_rgb(0x1c, 0x1c, 0x1e))
+                            .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x3c, 0x40, 0x43)))
+                            .corner_radius(10.0)
+                            .inner_margin(egui::Margin::symmetric(12, 8))
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.client_id_input)
+                                        .frame(false)
+                                        .hint_text("Google OAuth Desktop Client ID (*.apps.googleusercontent.com)")
+                                        .desired_width(input_w - 24.0),
+                                );
+                            });
+                        ui.add_space(8.0);
+                        if secondary_button(ui, "Get Client ID").clicked() {
+                            open_path_in_os("https://console.cloud.google.com/apis/credentials");
+                        }
+                    });
                 }
             });
 
-            ui.add_space(10.0);
+            ui.add_space(12.0);
             // Device name card
             card_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(egui::RichText::new("Device name (visible to others as)").size(15.0).strong());
-                ui.add_space(6.0);
+                ui.label(egui::RichText::new("Device name").size(15.5).strong());
+                ui.add_space(2.0);
+                ui.label(
+                    egui::RichText::new("Shown to nearby devices when sharing")
+                        .size(12.5)
+                        .color(egui::Color32::from_rgb(0x9a, 0xa0, 0xa6)),
+                );
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.name_input).desired_width(ui.available_width() - 110.0));
-                    if primary_button(ui, "Save").clicked() && !self.name_input.trim().is_empty() {
+                    let input_w = (ui.available_width() - 106.0).max(160.0);
+                    egui::Frame::NONE
+                        .fill(egui::Color32::from_rgb(0x1c, 0x1c, 0x1e))
+                        .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x3c, 0x40, 0x43)))
+                        .corner_radius(10.0)
+                        .inner_margin(egui::Margin::symmetric(12, 8))
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.name_input)
+                                    .frame(false)
+                                    .desired_width(input_w - 24.0),
+                            );
+                        });
+                    ui.add_space(8.0);
+                    let save_btn = egui::Button::new(
+                        egui::RichText::new("Save")
+                            .size(13.5)
+                            .color(egui::Color32::from_rgb(0x06, 0x2e, 0x6f))
+                            .strong(),
+                    )
+                    .fill(egui::Color32::from_rgb(0xa8, 0xc7, 0xfa))
+                    .corner_radius(18.0)
+                    .min_size(egui::vec2(88.0, 36.0));
+                    if ui.add(save_btn).clicked() && !self.name_input.trim().is_empty() {
                         let new_name = self.name_input.trim().to_string();
                         let _ = std::process::Command::new(&self.exe_path)
                             .args(["rename", &new_name])
@@ -1069,43 +1740,122 @@ impl DashboardGui {
                 });
             });
 
-            ui.add_space(10.0);
-            // Visibility card
+            ui.add_space(12.0);
+            // Visibility card (compact dropdown selector)
             card_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(egui::RichText::new("Who can share with you").size(15.0).strong());
-                ui.add_space(6.0);
-                let signed_in = self.payload.google_email.is_some();
-                for (key, label) in [
-                    ("everyone", "Everyone — Anyone nearby can share with you"),
-                    ("everyone10m", "Everyone for 10 minutes — Temporarily visible"),
-                    ("contacts", "Contacts only — Requires Google account sign-in"),
-                    ("hidden", "Hidden — No one can see this device"),
-                ] {
-                    let active = self.payload.visibility == key
-                        || (self.payload.visibility == "everyone_for10_minutes" && key == "everyone10m");
-                    let enabled = key != "contacts" || signed_in;
-                    ui.add_enabled_ui(enabled, |ui| {
-                        if ui.radio(active, label).clicked() {
-                            self.payload.visibility = key.to_string();
-                            let _ = std::process::Command::new(&self.exe_path)
-                                .args(["visibility", key])
-                                .spawn();
-                            self.set_toast(format!("Visibility set to {}", Self::vis_label(key)));
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new("Who can share with you").size(15.5).strong());
+                        ui.add_space(2.0);
+                        ui.label(
+                            egui::RichText::new("Choose who can discover this device")
+                                .size(12.5)
+                                .color(egui::Color32::from_rgb(0x9a, 0xa0, 0xa6)),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let label = Self::vis_label(&self.payload.visibility);
+                        let (btn_rect, btn_resp) = ui.allocate_exact_size(egui::vec2(196.0, 38.0), egui::Sense::click());
+                        let bg = if self.vis_dropdown_open || btn_resp.hovered() {
+                            egui::Color32::from_rgb(0x3e, 0x3e, 0x43)
+                        } else {
+                            egui::Color32::from_rgb(0x33, 0x33, 0x37)
+                        };
+                        ui.painter().rect_filled(btn_rect, 19.0, bg);
+                        ui.painter().text(
+                            egui::pos2(btn_rect.left() + 16.0, btn_rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            label,
+                            egui::FontId::proportional(13.5),
+                            egui::Color32::from_rgb(0xf1, 0xf3, 0xf4),
+                        );
+                        // Chevron down
+                        let cx = btn_rect.right() - 18.0;
+                        let cy = btn_rect.center().y;
+                        let st = egui::Stroke::new(1.6_f32, egui::Color32::from_rgb(0xe8, 0xea, 0xed));
+                        ui.painter().line_segment([egui::pos2(cx - 4.0, cy - 2.0), egui::pos2(cx, cy + 2.5)], st);
+                        ui.painter().line_segment([egui::pos2(cx, cy + 2.5), egui::pos2(cx + 4.0, cy - 2.0)], st);
+                        if btn_resp.clicked() {
+                            self.vis_dropdown_pos = egui::pos2(btn_rect.right() - 296.0, btn_rect.bottom() + 6.0);
+                            self.vis_dropdown_open = !self.vis_dropdown_open;
                         }
                     });
-                }
+                });
             });
 
-            ui.add_space(10.0);
+            ui.add_space(12.0);
+            // Receiving folder card
+            card_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(egui::RichText::new("Receiving directory").size(15.5).strong());
+                ui.add_space(2.0);
+                ui.label(
+                    egui::RichText::new("Folder where incoming files are saved")
+                        .size(12.5)
+                        .color(egui::Color32::from_rgb(0x9a, 0xa0, 0xa6)),
+                );
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    let path_w = (ui.available_width() - 196.0).max(140.0);
+                    egui::Frame::NONE
+                        .fill(egui::Color32::from_rgb(0x1c, 0x1c, 0x1e))
+                        .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x3c, 0x40, 0x43)))
+                        .corner_radius(10.0)
+                        .inner_margin(egui::Margin::symmetric(12, 8))
+                        .show(ui, |ui| {
+                            ui.set_width(path_w - 24.0);
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(&self.payload.download_dir)
+                                        .size(13.0)
+                                        .color(egui::Color32::from_rgb(0xe8, 0xea, 0xed)),
+                                )
+                                .truncate(),
+                            );
+                        });
+                    ui.add_space(8.0);
+                    if secondary_button(ui, "Open").clicked() {
+                        open_path_in_os(&self.payload.download_dir);
+                    }
+                    ui.add_space(6.0);
+                    let browse_btn = egui::Button::new(
+                        egui::RichText::new("Browse")
+                            .size(13.5)
+                            .color(egui::Color32::from_rgb(0x06, 0x2e, 0x6f))
+                            .strong(),
+                    )
+                    .fill(egui::Color32::from_rgb(0xa8, 0xc7, 0xfa))
+                    .corner_radius(18.0)
+                    .min_size(egui::vec2(88.0, 36.0));
+                    if ui.add(browse_btn).clicked()
+                        && let Some(folder) = rfd::FileDialog::new()
+                            .set_title("Choose receiving folder")
+                            .set_directory(&self.payload.download_dir)
+                            .pick_folder()
+                    {
+                        let path_str = folder.display().to_string();
+                        let _ = std::process::Command::new(&self.exe_path)
+                            .args(["download-dir", &path_str])
+                            .spawn();
+                        self.payload.download_dir = path_str.clone();
+                        self.set_toast(format!("Receiving directory set to {path_str}"));
+                    }
+                });
+            });
+
+            ui.add_space(12.0);
             // Health card
             card_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(egui::RichText::new("System & Radio Status").size(15.0).strong());
-                ui.add_space(6.0);
-                for item in &self.payload.health {
+                ui.label(egui::RichText::new("System & Radio Status").size(15.5).strong());
+                ui.add_space(10.0);
+                for (idx, item) in self.payload.health.iter().enumerate() {
+                    if idx > 0 {
+                        ui.add_space(6.0);
+                    }
                     ui.horizontal(|ui| {
-                        ui.label(&item.name);
+                        ui.label(egui::RichText::new(&item.name).size(13.5));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let (bg, fg, txt) = if item.ok {
                                 (
@@ -1120,10 +1870,25 @@ impl DashboardGui {
                                     "Unavailable",
                                 )
                             };
-                            egui::Frame::NONE.fill(bg).corner_radius(10.0).inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| {
-                                ui.label(egui::RichText::new(txt).color(fg).size(12.0));
-                            });
-                            ui.label(egui::RichText::new(&item.priority).size(12.0).color(egui::Color32::from_rgb(0x9a, 0xa0, 0xa6)));
+                            egui::Frame::NONE
+                                .fill(bg)
+                                .corner_radius(10.0)
+                                .inner_margin(egui::Margin::symmetric(10, 3))
+                                .show(ui, |ui| {
+                                    ui.label(egui::RichText::new(txt).color(fg).size(11.5).strong());
+                                });
+                            ui.add_space(6.0);
+                            egui::Frame::NONE
+                                .fill(egui::Color32::from_rgb(0x2f, 0x30, 0x34))
+                                .corner_radius(10.0)
+                                .inner_margin(egui::Margin::symmetric(10, 3))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        egui::RichText::new(&item.priority)
+                                            .color(egui::Color32::from_rgb(0x9a, 0xa0, 0xa6))
+                                            .size(11.5),
+                                    );
+                                });
                         });
                     });
                 }
@@ -1139,6 +1904,8 @@ pub fn run_accept_prompt(payload: AcceptPromptPayload) -> bool {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([430.0, 290.0])
             .with_resizable(false)
+            .with_app_id("org.quickshare.dashboard")
+            .with_icon(std::sync::Arc::new(quickshare_window_icon()))
             .with_title("Quick Share"),
         ..Default::default()
     };
@@ -1240,6 +2007,8 @@ pub fn run_send_sheet(
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([440.0, 300.0])
             .with_resizable(false)
+            .with_app_id("org.quickshare.dashboard")
+            .with_icon(std::sync::Arc::new(quickshare_window_icon()))
             .with_title("Quick Share"),
         ..Default::default()
     };

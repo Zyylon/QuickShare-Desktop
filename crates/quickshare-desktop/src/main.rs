@@ -89,6 +89,11 @@ enum Commands {
         /// New device name (leave empty to reset to system hostname)
         name: Option<String>,
     },
+    /// Set the receiving folder for incoming Quick Share files
+    DownloadDir {
+        /// Directory path where received files are saved
+        path: PathBuf,
+    },
     /// Check required and optional Quick Share system dependencies
     Doctor,
     /// Open the Quick Share desktop window
@@ -176,6 +181,14 @@ async fn main() -> Result<()> {
             println!("Quick Share device name set to {}", cfg.device_name);
             Ok(())
         }
+        Commands::DownloadDir { path } => {
+            std::fs::create_dir_all(&path)?;
+            let mut cfg = QuickShareConfig::load_or_default()?;
+            cfg.download_dir = path.clone();
+            cfg.save()?;
+            println!("Quick Share receiving folder set to {}", cfg.download_dir.display());
+            Ok(())
+        }
         Commands::Doctor => {
             let cfg = QuickShareConfig::load_or_default()?;
             let report = health::check_system_health(&cfg).await;
@@ -183,6 +196,9 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Commands::Dashboard => {
+            let Ok(_single_instance_guard) = std::net::TcpListener::bind("127.0.0.1:47621") else {
+                return Ok(());
+            };
             let cfg = QuickShareConfig::load_or_default()?;
             let payload = build_dashboard_payload(&cfg).await;
             let exe = std::env::current_exe()
@@ -757,6 +773,7 @@ async fn run_daemon() -> Result<()> {
                                                 let mut cfg = cfg_clone.lock().unwrap();
                                                 cfg.google_account = Some(acc);
                                                 cfg.trusted_contacts = contacts;
+                                                let _ = cfg.set_visibility(Visibility::Contacts);
                                                 let _ = cfg.save();
                                             }
                                             if let Some(ref h) = tray_clone {
@@ -1296,6 +1313,7 @@ async fn run_login(client_id: Option<String>, client_secret: Option<String>) -> 
     cfg.google_client_id = Some(cid);
     cfg.google_account = Some(account);
     cfg.trusted_contacts = contacts;
+    let _ = cfg.set_visibility(Visibility::Contacts);
     cfg.save()?;
     Ok(())
 }

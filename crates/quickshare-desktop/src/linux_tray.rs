@@ -24,6 +24,7 @@ pub enum TrayCommand {
 pub struct QuickShareLinuxTray {
     pub config: Arc<Mutex<QuickShareConfig>>,
     pub cmd_tx: mpsc::UnboundedSender<TrayCommand>,
+    pub anim_frame: Option<usize>,
 }
 
 impl Tray for QuickShareLinuxTray {
@@ -41,7 +42,7 @@ impl Tray for QuickShareLinuxTray {
     }
 
     fn icon_pixmap(&self) -> Vec<Icon> {
-        vec![quickshare_tray_icon()]
+        vec![quickshare_tray_icon(self.anim_frame)]
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
@@ -52,7 +53,7 @@ impl Tray for QuickShareLinuxTray {
             Visibility::Contacts => 2,
             Visibility::Hidden => 3,
         };
-        let header = format!("{} • {}", cfg.device_name, cfg.endpoint_id);
+        let header = cfg.device_name.clone();
         let account_label = match &cfg.google_account {
             Some(acc) => format!("Sign out ({})", acc.email),
             None => "Sign in with Google...".to_string(),
@@ -170,10 +171,23 @@ pub async fn spawn_tray(
     config: Arc<Mutex<QuickShareConfig>>,
     cmd_tx: mpsc::UnboundedSender<TrayCommand>,
 ) -> Option<ksni::Handle<QuickShareLinuxTray>> {
-    let tray = QuickShareLinuxTray { config, cmd_tx };
+    let tray = QuickShareLinuxTray {
+        config,
+        cmd_tx,
+        anim_frame: Some(0),
+    };
     match tray.spawn().await {
         Ok(handle) => {
             info!("Ubuntu StatusNotifierItem tray spawned");
+            let anim_handle = handle.clone();
+            tokio::spawn(async move {
+                for frame in 1..16 {
+                    tokio::time::sleep(std::time::Duration::from_millis(95)).await;
+                    let _ = anim_handle.update(|t| t.anim_frame = Some(frame)).await;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(95)).await;
+                let _ = anim_handle.update(|t| t.anim_frame = None).await;
+            });
             Some(handle)
         }
         Err(err) => {
@@ -452,12 +466,17 @@ pub fn install_default_file_manager_integration() -> Result<PathBuf> {
     Ok(script_path)
 }
 
-/// Generates a crisp 32x32 ARGB32 Quick Share badge icon matching `assets/quickshare.svg`.
-fn quickshare_tray_icon() -> Icon {
+/// Generates a crisp 32x32 ARGB32 Quick Share badge icon matching `assets/quickshare.svg`,
+/// with optional startup pulse & arrow glide animation frames.
+fn quickshare_tray_icon(anim_frame: Option<usize>) -> Icon {
     const SIZE: i32 = 32;
     let mut data = Vec::with_capacity((SIZE * SIZE * 4) as usize);
     let center = 15.5_f32;
-    let radius = 14.5_f32;
+    let phase = anim_frame.map(|f| (f as f32 / 15.0) * std::f32::consts::TAU).unwrap_or(0.0);
+    let pulse = anim_frame.map(|_| 0.5 - 0.5 * phase.cos()).unwrap_or(0.0);
+    let arrow_shift = anim_frame.map(|_| phase.sin() * 4.5).unwrap_or(0.0);
+    let badge_radius = if anim_frame.is_some() { 13.0_f32 } else { 14.5_f32 };
+    let ring_radius = 13.5_f32 + pulse * 1.8_f32;
 
     for y in 0..SIZE {
         for x in 0..SIZE {
@@ -467,26 +486,32 @@ fn quickshare_tray_icon() -> Icon {
             let dy = fy - center;
             let dist = (dx * dx + dy * dy).sqrt();
 
-            if dist > radius + 0.5 {
-                data.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
+            if dist > badge_radius + 0.5 {
+                if anim_frame.is_some() && (dist - ring_radius).abs() <= 0.9 {
+                    let ring_alpha = ((1.0 - (dist - ring_radius).abs() / 0.9) * (1.0 - pulse * 0.55) * 190.0) as u8;
+                    data.extend_from_slice(&[ring_alpha, 0xA8, 0xC7, 0xFA]);
+                } else {
+                    data.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
+                }
                 continue;
             }
 
             // Top right-pointing arrow (scaled from 96x96 SVG: 28..72 x 27..53)
-            let sx = fx * 3.0;
+            let sx_top = fx * 3.0 - arrow_shift;
+            let sx_bot = fx * 3.0 + arrow_shift;
             let sy = fy * 3.0;
-            let in_top_arrow = ((28.0..=56.0).contains(&sx) && (36.0..=44.0).contains(&sy))
-                || ((56.0..=72.0).contains(&sx)
-                    && (40.0 - (72.0 - sx) * (13.0 / 16.0)..=40.0 + (72.0 - sx) * (13.0 / 16.0))
+            let in_top_arrow = ((28.0..=56.0).contains(&sx_top) && (36.0..=44.0).contains(&sy))
+                || ((56.0..=72.0).contains(&sx_top)
+                    && (40.0 - (72.0 - sx_top) * (13.0 / 16.0)..=40.0 + (72.0 - sx_top) * (13.0 / 16.0))
                         .contains(&sy));
 
             // Bottom left-pointing arrow (scaled from 96x96 SVG: 24..68 x 43..69)
-            let in_bot_arrow = ((40.0..=68.0).contains(&sx) && (52.0..=60.0).contains(&sy))
-                || ((24.0..=40.0).contains(&sx)
-                    && (56.0 - (sx - 24.0) * (13.0 / 16.0)..=56.0 + (sx - 24.0) * (13.0 / 16.0))
+            let in_bot_arrow = ((40.0..=68.0).contains(&sx_bot) && (52.0..=60.0).contains(&sy))
+                || ((24.0..=40.0).contains(&sx_bot)
+                    && (56.0 - (sx_bot - 24.0) * (13.0 / 16.0)..=56.0 + (sx_bot - 24.0) * (13.0 / 16.0))
                         .contains(&sy));
 
-            let alpha = ((radius + 0.5 - dist).clamp(0.0, 1.0) * 255.0) as u8;
+            let alpha = ((badge_radius + 0.5 - dist).clamp(0.0, 1.0) * 255.0) as u8;
             if in_top_arrow {
                 data.extend_from_slice(&[alpha, 0xFF, 0xFF, 0xFF]);
             } else if in_bot_arrow {

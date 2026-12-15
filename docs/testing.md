@@ -30,7 +30,7 @@
 
 ## Automated & Build Checks
 
-- **Workspace Tests (`cargo test --workspace`):** **15/15** unit and loopback integration tests passing (`UKEY2`, `EndpointInfo`, `SecureMessage`, file transfer loopback, text transfer loopback, AirDrop `bplist00`, `cpio`, Motion Photo splitting, and TLS loopback).
+- **Workspace Tests (`cargo test --workspace`):** **16/16** unit and loopback integration tests passing (`UKEY2`, `EndpointInfo`, `SecureMessage`, file transfer loopback, text transfer loopback, AirDrop `bplist00`, `cpio`, Motion Photo splitting, phone normalization, and TLS loopback).
 - **Linux Build (`cargo build -p quickshare-desktop`):** **0 warnings**.
 - **Windows Cross-Compile (`cargo check --workspace --target x86_64-pc-windows-gnu`):** **0 errors, 0 warnings** (Windows 10/11 runtime execution **Not Tested**).
 - **Google Account Contacts Sync (Live OAuth):** PKCE and visibility rules unit-tested; live Google OAuth sign-in **Not Tested**.

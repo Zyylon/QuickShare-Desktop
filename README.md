@@ -9,7 +9,7 @@
 [![Rust](https://img.shields.io/badge/Rust-100%25-orange?logo=rust)](Cargo.toml)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Ubuntu%20%7C%20Windows-1a73e8)](docs/testing.md)
-[![Tests](https://img.shields.io/badge/Tests-15%2F15%20Passing-brightgreen)](docs/testing.md)
+[![Tests](https://img.shields.io/badge/Tests-16%2F16%20Passing-brightgreen)](docs/testing.md)
 
 [Protocol](docs/protocol.md) · [AirDrop](docs/airdrop.md) · [Transports](docs/transports.md) · [Desktop UI](docs/desktop-ui.md) · [Testing Matrix](docs/testing.md)
 
@@ -57,7 +57,7 @@ cargo build --release -p quickshare-desktop
 
 ## Testing Summary
 
-- **Automated Suite:** `15/15` unit & loopback integration tests passing (`cargo test --workspace`).
+- **Automated Suite:** `16/16` unit & loopback integration tests passing (`cargo test --workspace`).
 - **Builds:** Ubuntu Linux (`quickshare-desktop`) and Windows cross-compile (`x86_64-pc-windows-gnu`) build with **0 warnings**.
 - **Live Hardware:** Bidirectional transfers verified on Ubuntu with **Pixel 10 Pro XL**; **Samsung Galaxy A56** and **iPhone 14 Pro** are lined up for upcoming device tests.
 

@@ -7,7 +7,10 @@ pub mod protocol;
 pub mod transfer;
 pub mod transport;
 
-pub use account::{GoogleAccount, TrustedContact, fetch_trusted_contacts, sign_in_with_google};
+pub use account::{
+    GoogleAccount, TrustedContact, ensure_fresh_account, fetch_trusted_contacts,
+    refresh_access_token, sign_in_with_google,
+};
 pub use airdrop::{
     AIRDROP_CAPABILITY_FLAGS, AIRDROP_SERVICE_TYPE, send_files_airdrop, start_airdrop_receiver,
 };
